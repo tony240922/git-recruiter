@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Candidate Finder · {{ app_name }}{% endblock %}
+{% block heading %}Candidate Finder{% endblock %}
+
+{% block content %}
+<div class="page-finder" x-data="finder({{ {'last': prefs.last_search, 'initial': initial_params, 'job': current_job, 'advanced': prefs.advanced_open, 'has_token': has_token} | tojson | forceescape }})">
+
+  <!-- ===== Search ===== -->
+  <form class="panel search-card" @submit.prevent="start()" autocomplete="off" novalidate>
+    <div class="search-row">
+      <div class="seg" role="group" aria-label="Search type">
+        <button type="button" :class="{ active: p.mode !== 'hybrid' }" @click="p.mode = 'direct'" title="Search GitHub by location and language"><i data-lucide="search"></i>Broad</button>
+        <button type="button" :class="{ active: p.mode === 'hybrid' }" @click="p.mode = 'hybrid'" title="Broad search, then the followers and following of the best matches"><i data-lucide="share-2"></i>Deep</button>
+      </div>
+      <label class="field field-seeds" x-show="p.mode === 'hybrid'" x-cloak>
+        <span>Seed developers <em>optional</em></span>
+        <input class="form-control" x-model="p.seeds" placeholder="GitHub usernames, e.g. octocat, gvanrossum" title="Deep search also explores who these developers follow and are followed by (up to 10)">
+      </label>
+      <label class="field field-location">
+        <span>Location</span>
+        <div class="input-group">
+          <select class="form-select" x-model="p.country" aria-label="Country">
+            <option value="US">United States</option>
+            <option value="IN">India</option>
+            <option value="ANY">Anywhere</option>
+          </select>
+          <input class="form-control" x-model="p.region" placeholder="State or city (optional)" aria-label="State or city">
+        </div>
+      </label>
+      <label class="field field-lang">
+        <span>Language</span>
+        <input class="form-control" x-model="p.language" list="langs">
+        <datalist id="langs">
+          {% for l in ['Python','JavaScript','TypeScript','Go','Java','Rust','C++','C#','Kotlin','Swift','Ruby','Scala','any'] %}<option value="{{ l }}">{% endfor %}
+        </datalist>
+      </label>
+      <label class="field field-active">
+        <span>Active in</span>
+        <select class="form-select" x-model.number="p.activity_days">
+          <option value="30">Last month</option>
+          <option value="90">Last 3 months</option>
+          <option value="180">Last 6 months</option>
+          <option value="365">Last year</option>
+          <option value="0">Any time</option>
+        </select>
+      </label>
+      <label class="field field-max">
+        <span>Max</span>
+        <input type="number" min="1" max="5000" class="form-control" x-model.number="p.max_results" title="Stop after this many qualified candidates">
+      </label>
+      <button type="submit" class="btn btn-primary btn-search" :disabled="isActive()" title="Start a new search">
+        <i data-lucide="search"></i> Search
+      </button>
+    </div>
+
+    <div class="search-foot">
+      <button type="button" class="link-btn" @click="toggleAdvanced()">
+        <i data-lucide="sliders-horizontal" class="i-sm"></i> More options
+        <span x-show="advanced"><i data-lucide="chevron-up" class="i-sm"></i></span><span x-show="!advanced"><i data-lucide="chevron-down" class="i-sm"></i></span>
+      </button>
+      <span class="text-body-secondary" x-text="modeHelp()"></span>
+      <span class="ms-auto hint" x-show="!hasToken" x-cloak>
+        <i data-lucide="gauge" class="i-sm"></i> No GitHub token: about 30 profiles per hour. <a href="/settings">Add one</a> for speed.
+      </span>
+    </div>
+
+    <div class="more-options" x-show="advanced" x-cloak>
+      <fieldset>
+        <legend>Profile</legend>
+        <label class="field"><span>Engineering role</span>
+          <select class="form-select" x-model="p.role">{% for r in roles %}<option>{{ r }}</option>{% endfor %}</select></label>
+        <label class="field"><span>Keywords (all must match)</span>
+          <input class="form-control" x-model="p.keywords" placeholder="e.g. fastapi, llm"></label>
+        <label class="field"><span>Company</span>
+          <input class="form-control" x-model="p.company" placeholder="Any"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Limits</legend>
+        <label class="field"><span>Min followers</span><input type="number" min="0" class="form-control" x-model.number="p.min_followers"></label>
+        <label class="field"><span>Min public repos</span><input type="number" min="0" class="form-control" x-model.number="p.min_repos"></label>
+        <label class="field"><span title="The search stops after this many GitHub API requests">API request budget</span><input type="number" min="20" max="20000" class="form-control" x-model.number="p.request_budget"></label>
+      </fieldset>
+      <fieldset class="checks">
+        <legend>Only people who</legend>
+        <label class="form-check"><input class="form-check-input" type="checkbox" x-model="p.require_email"> have a public email</label>
+        <label class="form-check"><input class="form-check-input" type="checkbox" x-model="p.hireable_only"> are available for hire</label>
+        <button type="button" class="link-btn mt-2" @click="resetDefaults()"><i data-lucide="rotate-ccw" class="i-sm"></i> Reset to defaults</button>
+      </fieldset>
+    </div>
+  </form>
+
+  <!-- ===== Live progress ===== -->
+  <div class="panel progress-strip" x-show="job.job_id" x-cloak>
+    <div class="ps-main">
+      <span class="ps-status" :class="'st-' + job.status"><span class="sb-dot"></span><span x-text="statusText()"></span></span>
+      <span class="text-body-secondary" x-text="'#' + job.job_id"></span>
+      <div class="progress ps-bar" role="progressbar" :aria-valuenow="job.matched">
+        <div class="progress-bar" :class="{ 'progress-bar-striped progress-bar-animated': job.status === 'running' }"
+             :style="'width:' + Math.min(100, 100 * (job.matched || 0) / (job.max_results || p.max_results || 1)) + '%'"></div>
+      </div>
+      <span><b x-text="job.matched"></b> / <span x-text="job.max_results || p.max_results"></span> qualified</span>
+      <span class="ps-review" x-show="job.review" title="Nothing failed, but some information is missing: review them by hand"><b x-text="job.review"></b> need review</span>
+      <span class="text-body-secondary"><i data-lucide="timer" class="i-xs"></i> <span x-text="ds.fmtDuration(job.elapsed)"></span></span>
+      <span class="ps-wait" x-show="$store.job.waitLabel()" x-text="$store.job.waitLabel()"></span>
+      <div class="ms-auto d-flex align-items-center gap-1">
+        <button type="button" class="btn btn-sm btn-light-ds" x-show="job.status === 'running'" @click="control('pause')"><i data-lucide="pause" class="i-sm"></i> Pause</button>
+        <button type="button" class="btn btn-sm btn-primary" x-show="canResume()" @click="control('resume')"><i data-lucide="play" class="i-sm"></i> Resume</button>
+        <button type="button" class="btn btn-sm btn-light-ds text-danger" x-show="isActive() || job.status === 'interrupted'" @click="control('cancel')"><i data-lucide="square" class="i-sm"></i> Stop</button>
+        <button type="button" class="link-btn" @click="details = !details">Details
+          <span x-show="details"><i data-lucide="chevron-up" class="i-sm"></i></span><span x-show="!details"><i data-lucide="chevron-down" class="i-sm"></i></span></button>
+      </div>
+    </div>
+    <div class="ps-msg">
+      <span x-text="job.message"></span>
+      <template x-if="job.last_error"><span class="text-danger ms-2" x-text="'Last error: ' + job.last_error"></span></template>
+    </div>
+    <div class="ps-details" x-show="details" x-cloak>
+      <span><b x-text="job.rejected || 0"></b> rejected</span>
+      <span><b x-text="job.processed"></b> checked</span>
+      <span><b x-text="job.discovered"></b> found</span>
+      <span title="Already seen in this search: skipped"><b x-text="job.duplicates || 0"></b> duplicates</span>
+      <span :class="{ 'text-danger': job.errors }"><b x-text="job.errors"></b> errors</span>
+      <span><b x-text="job.cache_hits"></b> from cache</span>
+      <span><b x-text="job.api_requests"></b><span x-show="job.request_budget" x-text="' / ' + job.request_budget"></span> API calls</span>
+      <span x-show="job.phase === 'network'">network depth <b x-text="job.depth"></b> · <b x-text="job.seeds"></b> seeds · <b x-text="job.frontier"></b> to explore</span>
+    </div>
+  </div>
+
+  {% with ws_scope='finder', ws_prefs_key='table', ws_job_id=(current_job.id if current_job else None) %}
+    {% include "partials/workspace.html" %}
+  {% endwith %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/finder.js') }}"></script>{% endblock %}

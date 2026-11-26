@@ -1,0 +1,24 @@
+# Secrets
+.env
+
+# Candidate data (personal information) - never commit
+data/*
+!data/.gitkeep
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Downloaded frontend vendor assets (fetched by setup.bat)
+app/static/vendor/*
+!app/static/vendor/.gitkeep
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+pytest-cache-files-*/

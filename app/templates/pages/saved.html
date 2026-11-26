@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Saved Candidates · {{ app_name }}{% endblock %}
+{% block heading %}Saved Candidates{% endblock %}
+
+{% block content %}
+<div class="page-saved" x-data="savedPage()">
+  <aside class="lists-panel">
+    <div class="lists-head">Lists</div>
+    <button class="list-item" :class="{ active: !listId }" @click="choose(null)">
+      <i data-lucide="bookmark" class="i-sm"></i><span>All saved</span>
+    </button>
+    <template x-for="l in lists" :key="l.id">
+      <div class="list-item" :class="{ active: listId === l.id }" @click="choose(l.id)">
+        <i data-lucide="list" class="i-sm"></i><span class="text-truncate" x-text="l.name"></span>
+        <span class="ms-auto small text-body-secondary" x-text="l.count"></span>
+        <span class="list-tools">
+          <button class="icon-btn" title="Rename list" @click.stop="rename(l)"><i data-lucide="pencil"></i></button>
+          <button class="icon-btn" title="Delete list (candidates stay saved)" @click.stop="remove(l)"><i data-lucide="trash-2"></i></button>
+        </span>
+      </div>
+    </template>
+    <div class="input-group input-group-sm mt-2">
+      <input class="form-control" placeholder="New list" x-model="newName" @keydown.enter.prevent="create()">
+      <button class="btn btn-outline-secondary" @click="create()" title="Create list"><i data-lucide="plus" class="i-sm"></i></button>
+    </div>
+    <div class="small text-body-secondary mt-1">e.g. Python Developers, AI Engineers, Backend Engineers, India Candidates</div>
+
+    <div class="lists-head mt-3">Filters</div>
+    <input class="form-control form-control-sm" placeholder="Tag" x-model="tag" @input.debounce.400ms="applyFilter()">
+
+    <div class="lists-head mt-3">Data quality</div>
+    <button class="btn btn-sm btn-outline-secondary w-100" @click="findDuplicates()"><i data-lucide="copy-check" class="i-sm"></i> Find duplicates</button>
+    <template x-if="dupes !== null">
+      <div class="small mt-2">
+        <div x-show="!dupes.length" class="text-body-secondary">No duplicates found.</div>
+        <template x-for="g in dupes" :key="g.field + g.value">
+          <div class="dupe">
+            <div class="text-body-secondary text-truncate" x-text="'Same ' + g.field + ': ' + g.value"></div>
+            <template x-for="m in g.candidates" :key="m.id">
+              <a href="#" class="d-block" @click.prevent="$store.drawer.show(m.id, 'overview', null)" x-text="m.name + ' (@' + m.login + ')'"></a>
+            </template>
+          </div>
+        </template>
+      </div>
+    </template>
+  </aside>
+
+  <section class="saved-main">
+    {% with ws_scope='saved', ws_prefs_key='saved_table', ws_job_id=None %}
+      {% include "partials/workspace.html" %}
+    {% endwith %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.savedPage = function () {
+    return {
+      lists: window.DS_LISTS || [],
+      listId: null,
+      newName: "",
+      tag: "",
+      dupes: null,
+      async refresh() { this.lists = await ds.api("/api/lists"); },
+      choose(id) { this.listId = id; window.dispatchEvent(new CustomEvent("ds-saved-list", { detail: { listId: id } })); },
+      applyFilter() { window.dispatchEvent(new CustomEvent("ds-saved-filter", { detail: { tag: this.tag } })); },
+      async create() {
+        const name = this.newName.trim();
+        if (!name) return;
+        try { await ds.api("/api/lists", { method: "POST", json: { name } }); this.newName = ""; await this.refresh(); }
+        catch (e) { ds.toast(e.message, "danger"); }
+      },
+      async rename(l) {
+        const name = prompt("Rename list", l.name); // eslint-disable-line no-alert
+        if (!name || name.trim() === l.name) return;
+        try { await ds.api(`/api/lists/${l.id}`, { method: "PATCH", json: { name: name.trim() } }); await this.refresh(); }
+        catch (e) { ds.toast(e.message, "danger"); }
+      },
+      async remove(l) {
+        if (!confirm(`Delete list "${l.name}"? Candidates stay in Saved Candidates.`)) return; // eslint-disable-line no-alert
+        await ds.api(`/api/lists/${l.id}`, { method: "DELETE" });
+        if (this.listId === l.id) this.choose(null);
+        await this.refresh();
+      },
+      async findDuplicates() { this.dupes = await ds.api("/api/candidates/duplicates"); },
+      init() { window.addEventListener("candidate-changed", ds.debounce(() => this.refresh(), 500)); },
+    };
+  };
+</script>
+{% endblock %}

@@ -1,0 +1,106 @@
+{# Candidate workspace: filters, toolbar, bulk actions, table.
+   Expects: ws_scope ("finder"|"saved"), ws_prefs_key, ws_job_id (optional) #}
+<div class="ws" x-data="candidateWorkspace({ scope: '{{ ws_scope }}', prefsKey: '{{ ws_prefs_key }}', jobId: {{ ws_job_id or 'null' }} })"
+     @ds-saved-list.window="setList($event.detail.listId)"
+     @ds-saved-filter.window="tag = $event.detail.tag ?? tag; status = $event.detail.status ?? status; reload(true)">
+
+  <div class="ws-head">
+    <div class="seg seg-sm" role="group" aria-label="Qualification">
+      <button type="button" :class="{ active: !qualification }" @click="setQualification('')">All <span class="cnt" x-text="stats.all"></span></button>
+      <button type="button" :class="{ active: qualification === 'qualified' }" @click="setQualification('qualified')">Qualified <span class="cnt" x-text="stats.qualified"></span></button>
+      <button type="button" :class="{ active: qualification === 'review' }" @click="setQualification('review')" title="Nothing failed, but the profile leaves something unknown">Needs review <span class="cnt cnt-warn" x-text="stats.review"></span></button>
+    </div>
+
+    <div class="filter-chips" aria-label="Only candidates with">
+      {% for key, icon, label, stat, always in [
+        ('has_email', 'mail', 'Email', 'email', True),
+        ('has_linkedin', 'linkedin', 'LinkedIn', 'linkedin', True),
+        ('has_portfolio', 'globe', 'Portfolio', 'portfolio', True),
+        ('has_resume', 'file-text', 'Resume', 'resume', False),
+        ('has_phone', 'phone', 'Phone', 'phone', False),
+      ] %}
+      <button type="button" class="fchip" :class="{ active: flags.{{ key }} }" @click="toggleFlag('{{ key }}')"
+              {% if not always %}x-show="stats.{{ stat }} || flags.{{ key }}"{% endif %} title="Only candidates with {{ label|lower }}">
+        <i data-lucide="{{ icon }}"></i>{{ label }} <span class="cnt" x-text="stats.{{ stat }}"></span>
+      </button>
+      {% endfor %}
+    </div>
+
+    <div class="ws-tools">
+      <div class="search-box">
+        <i data-lucide="search"></i>
+        <input type="search" class="form-control" placeholder="Search..." x-model="q" aria-label="Search candidates">
+      </div>
+      {% if ws_scope == 'finder' %}
+      <div class="seg seg-sm" role="group" x-show="jobId" x-cloak>
+        <button type="button" :class="{ active: !showAll }" @click="setShowAll(false)" x-text="'Search #' + jobId"></button>
+        <button type="button" :class="{ active: showAll }" @click="setShowAll(true)">Everyone</button>
+      </div>
+      {% endif %}
+      <select class="form-select form-select-sm w-auto" x-model="status" @change="reload(true)" aria-label="Filter by recruitment status">
+        <option value="">Any status</option>
+        {% for s in statuses %}<option>{{ s }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-sm btn-icon" @click="reload(false)" title="Refresh"><i data-lucide="refresh-cw"></i></button>
+      <div class="dropdown">
+        <button class="btn btn-sm btn-icon" data-bs-toggle="dropdown" data-bs-auto-close="outside" title="Columns and row height" @click="refreshColumnsMenu()">
+          <i data-lucide="columns-3"></i>
+        </button>
+        <div class="dropdown-menu dropdown-menu-end p-2 small" style="min-width: 220px">
+          <div class="fw-semibold mb-1">Columns</div>
+          <template x-for="c in columnsMenu" :key="c.field">
+            <label class="form-check d-block">
+              <input class="form-check-input" type="checkbox" :checked="c.visible" @change="toggleColumn(c.field)">
+              <span class="form-check-label" x-text="c.title"></span>
+            </label>
+          </template>
+          <hr class="my-2">
+          <label class="form-check d-block">
+            <input class="form-check-input" type="checkbox" :checked="density === 'comfortable'" @change="setDensity(density === 'comfortable' ? 'compact' : 'comfortable')">
+            <span class="form-check-label">Taller rows</span>
+          </label>
+          <button class="btn btn-sm btn-link p-0 mt-1" @click="resetColumns()">Reset layout</button>
+        </div>
+      </div>
+      <button class="btn btn-sm btn-outline-primary" @click="openExport()"><i data-lucide="download" class="i-sm"></i> Export</button>
+    </div>
+  </div>
+
+  <!-- Bulk actions (visible while rows are selected) -->
+  <div class="ws-bulk" x-show="selectedCount > 0" x-cloak>
+    <b x-text="selectedCount"></b>&nbsp;selected
+    <template x-if="!allFiltered && totalRows > selectedCount">
+      <button class="btn btn-sm btn-link p-0 ms-2" @click="selectAllFilteredRows()" x-text="'Select all ' + totalRows"></button>
+    </template>
+    <span class="vr mx-2"></span>
+    <button class="btn btn-sm btn-ghost" @click="bulk('save')"><i data-lucide="bookmark" class="i-sm"></i> Save</button>
+    <div class="dropdown d-inline-block">
+      <button class="btn btn-sm btn-ghost dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside"><i data-lucide="list-plus" class="i-sm"></i> Add to list</button>
+      <div class="dropdown-menu p-2" style="min-width: 240px">
+        <template x-for="l in lists" :key="l.id">
+          <button class="dropdown-item small" @click="bulk('add_to_list', { list_id: l.id })" x-text="l.name"></button>
+        </template>
+        <div class="input-group input-group-sm mt-1">
+          <input class="form-control" placeholder="New list name" x-ref="newList" @keydown.enter.prevent="addToNewList()">
+          <button class="btn btn-outline-secondary" @click="addToNewList()">Add</button>
+        </div>
+      </div>
+    </div>
+    {% if ws_scope == 'saved' %}
+    <button class="btn btn-sm btn-ghost" x-show="listId" @click="bulk('remove_from_list', { list_id: listId })"><i data-lucide="list-minus" class="i-sm"></i> Remove from list</button>
+    {% endif %}
+    <div class="dropdown d-inline-block">
+      <button class="btn btn-sm btn-ghost dropdown-toggle" data-bs-toggle="dropdown"><i data-lucide="flag" class="i-sm"></i> Set status</button>
+      <ul class="dropdown-menu">
+        {% for s in statuses %}<li><button class="dropdown-item small" @click="bulk('status', { status: '{{ s }}' })">{{ s }}</button></li>{% endfor %}
+      </ul>
+    </div>
+    <button class="btn btn-sm btn-ghost" @click="openExport()"><i data-lucide="download" class="i-sm"></i> Export</button>
+    <button class="btn btn-sm btn-ghost text-danger" @click="bulk('delete')"><i data-lucide="trash-2" class="i-sm"></i> Delete</button>
+    <button class="btn btn-sm btn-link ms-auto" @click="clearSelection()">Clear</button>
+  </div>
+
+  <div class="ws-table" :class="'density-' + density">
+    <div x-ref="table"></div>
+  </div>
+</div>

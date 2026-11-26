@@ -1,0 +1,359 @@
+{% macro na() %}<span class="na"><span class="avail-dot"></span>Not available</span>{% endmacro %}
+{% macro verif_badge(v) -%}
+  <span class="vbadge v-{{ v }}">{{ v }}</span>
+{%- endmacro %}
+{% set rec = c.recruitment %}
+{% set base = '/partials/candidates/' ~ c.id %}
+{% set hx = 'hx-target="#drawer-body" hx-swap="innerHTML"' %}
+
+<div class="drawer-hero">
+  {% if c.avatar_url and c.avatar_url.startswith('https://avatars.githubusercontent.com/') %}
+  <img class="avatar-lg" src="{{ c.avatar_url }}&s=96" alt="">
+  {% else %}<span class="avatar-lg"></span>{% endif %}
+  <div class="min-w-0 flex-grow-1">
+    <div class="d-flex align-items-center gap-2">
+      <h2 class="fs-5 mb-0 text-truncate">{{ c.display_name }}</h2>
+      <span class="status-badge st-{{ c.status|lower|replace(' ', '-') }}">{{ c.status }}</span>
+      {% if c.do_not_contact %}<span class="badge text-bg-danger">Do not contact</span>{% endif %}
+    </div>
+    <div class="small text-body-secondary text-truncate">
+      @{{ c.login }}{% if c.company %} · {{ c.company }}{% endif %}{% if c.location %} · {{ c.location }}{% endif %}
+    </div>
+  </div>
+  <form hx-post="{{ base }}/save" {{ hx|safe }}>
+    <input type="hidden" name="value" value="{{ '0' if c.is_saved else '1' }}">
+    <button class="btn btn-sm {{ 'btn-primary' if c.is_saved else 'btn-outline-primary' }}" title="{{ 'Saved - click to unsave' if c.is_saved else 'Save candidate' }}">
+      <i data-lucide="{{ 'bookmark-check' if c.is_saved else 'bookmark' }}" class="i-sm"></i> {{ 'Saved' if c.is_saved else 'Save' }}
+    </button>
+  </form>
+</div>
+
+{% if error %}<div class="alert alert-danger py-1 px-2 small mx-3 mb-2">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert alert-success py-1 px-2 small mx-3 mb-2 drawer-notice">{{ notice }}</div>{% endif %}
+
+<ul class="nav nav-tabs nav-tabs-sm px-3" role="tablist">
+  {% for key, label in [('overview','Overview'),('contact','Contact'),('resume','Resume'),('technical','Technical'),('recruitment','Recruitment')] %}
+  <li class="nav-item" role="presentation">
+    <button class="nav-link {% if tab == key %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#dt-{{ key }}" data-tab="{{ key }}" type="button" role="tab">
+      {{ label }}
+      {% if key == 'contact' %}<span class="tab-dots">
+        <span class="dot {{ 'on' if c.has_email else '' }}" title="Email"></span><span class="dot {{ 'on' if c.has_phone else '' }}" title="Phone"></span><span class="dot {{ 'on' if c.has_linkedin else '' }}" title="LinkedIn"></span>
+      </span>{% endif %}
+      {% if key == 'resume' %}<span class="tab-dots"><span class="dot {{ 'on' if c.has_resume else '' }}"></span></span>{% endif %}
+    </button>
+  </li>
+  {% endfor %}
+</ul>
+
+<div class="tab-content drawer-tabs">
+  <!-- ================= Overview ================= -->
+  <section class="tab-pane fade {% if tab == 'overview' %}show active{% endif %}" id="dt-overview" role="tabpanel">
+    {% set q = c.qualification or {} %}
+    {% set qs = c.qualification_status %}
+    {% set q_labels = {'qualified': 'Qualified', 'review': 'Needs review', 'rejected': 'Not qualified'} %}
+    <div class="dsection">
+      <div class="dsection-head">
+        <h3>Qualification</h3>
+        {% if qs in q_labels %}<span class="q-badge q-{{ qs }}">{% if q.manual %}<i data-lucide="user-check"></i>{% endif %}{{ q_labels[qs] }}</span>{% else %}<span class="na">Not checked</span>{% endif %}
+        <div class="ms-auto d-flex gap-1">
+          {% if qs and qs != 'qualified' %}
+          <button class="btn btn-sm btn-light-ds text-success" hx-post="{{ base }}/review" hx-vals='{"decision": "qualified"}' {{ hx|safe }} title="You checked this candidate and they fit">
+            <i data-lucide="check" class="i-sm"></i> Qualified</button>
+          {% endif %}
+          {% if qs and qs != 'rejected' %}
+          <button class="btn btn-sm btn-light-ds" hx-post="{{ base }}/review" hx-vals='{"decision": "rejected"}' {{ hx|safe }} title="You checked this candidate and they do not fit">
+            <i data-lucide="x" class="i-sm"></i> Not a fit</button>
+          {% endif %}
+          {% if q.manual %}
+          <button class="btn btn-sm btn-link px-1" hx-post="{{ base }}/review" hx-vals='{"decision": "clear"}' {{ hx|safe }} title="Undo your decision ({{ q.manual.at|replace('T', ' ') }})">Undo</button>
+          {% endif %}
+        </div>
+      </div>
+      {% if q.criteria %}
+      <div class="crit-chips">
+        {% for key, verdict in q.criteria.items() %}
+        <span class="crit crit-{{ verdict }}" title="{{ {'pass': 'Meets this criterion', 'fail': 'Does not meet this criterion', 'unknown': 'Not stated on the profile'}.get(verdict, verdict) }}"><i data-lucide="{{ {'pass': 'check', 'fail': 'x', 'unknown': 'circle-help'}.get(verdict, 'minus') }}"></i>{{ criterion_labels.get(key, key) }}</span>
+        {% endfor %}
+        <span class="crit crit-unknown" title="GitHub has no reliable signal for professional experience"><i data-lucide="circle-help"></i>Experience</span>
+      </div>
+      {% set ev = q.evidence or {} %}
+      <div class="dmeta">
+        {{ ev.relevant_repos or 0 }} relevant repo{{ '' if ev.relevant_repos == 1 else 's' }} · {{ ev.recent_contributions or 0 }} recent contributions{% if ev.account_years is number %} · on GitHub {{ ev.account_years|round|int }} years{% endif %}
+        {% if found %} ·
+          {% if found.source == 'network' and found.via_login %}found via
+            <a href="https://github.com/{{ found.via_login }}" target="_blank" rel="noopener noreferrer">@{{ found.via_login }}</a>'s {{ 'followers' if found.relation == 'follower' else 'following' }}
+          {% elif found.source == 'seed' %}your seed
+          {% else %}<a href="/?job={{ found.job_id }}">search #{{ found.job_id }}</a>{% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    {% set pf = c.portfolio or {} %}
+    <div class="dsection">
+      <div class="dsection-head">
+        <h3>Portfolio</h3>
+        {% if c.portfolio_url %}
+        <a class="pill-btn ok" href="{{ c.portfolio_url }}" target="_blank" rel="noopener noreferrer" title="{{ c.portfolio_url }}"><i data-lucide="globe"></i>{{ c.portfolio_url|host }}</a>
+        {% endif %}
+        {% if pf.projects %}<span class="dmeta ms-auto">{{ 'Pinned on GitHub' if pf.source == 'pinned' else 'Most-starred recent repos' }}</span>{% endif %}
+      </div>
+      {% if pf.projects %}
+      <div class="projects">
+        {% for p in pf.projects %}
+        <div class="project">
+          <div class="d-flex align-items-center gap-1 min-w-0">
+            <a href="{{ p.url }}" target="_blank" rel="noopener noreferrer" class="fw-medium text-truncate">{{ p.name }}</a>
+            {% if p.homepage %}<a href="{{ p.homepage }}" target="_blank" rel="noopener noreferrer" class="icon-btn" title="Project homepage: {{ p.homepage }}"><i data-lucide="external-link"></i></a>{% endif %}
+            <span class="ms-auto dmeta text-nowrap">{% if p.stars %}<i data-lucide="star" class="i-xs"></i> {{ p.stars }}{% endif %}</span>
+          </div>
+          {% if p.description %}<div class="dmeta text-truncate-2">{{ p.description }}</div>{% endif %}
+          {% if p.language %}<span class="chip chip-sm">{{ p.language }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% elif not c.portfolio_url %}
+      <div class="na">{{ 'Not available' if c.portfolio is not none else 'Refresh from GitHub to load the portfolio' }}</div>
+      {% endif %}
+    </div>
+
+    <dl class="kv">
+      <dt>Name</dt><dd>{{ c.name or na() }}</dd>
+      <dt>Location</dt><dd>{{ c.location or na() }}{% if c.region or c.country_code %} <span class="text-body-secondary small">({{ [c.region, c.country_code]|select|join(', ') }})</span>{% endif %}</dd>
+      <dt>Company</dt><dd>{{ c.company or na() }}</dd>
+      <dt>Biography</dt><dd class="bio">{{ c.bio or na() }}</dd>
+      <dt>Links</dt>
+      <dd class="d-flex flex-wrap gap-1">
+        <a class="pill-btn ok" href="{{ c.html_url }}" target="_blank" rel="noopener noreferrer"><i data-lucide="github"></i>GitHub</a>
+        {% if c.linkedin_url %}<a class="pill-btn ok" href="{{ c.linkedin_url }}" target="_blank" rel="noopener noreferrer"><i data-lucide="linkedin"></i>LinkedIn</a>{% endif %}
+        {% for ct in c.contacts if ct.kind == 'website' and ct.value != c.portfolio_url %}<a class="pill-btn ok" href="{{ ct.value }}" target="_blank" rel="noopener noreferrer"><i data-lucide="globe"></i>Website</a>{% endfor %}
+        {% if c.twitter_username %}<a class="pill-btn" href="https://x.com/{{ c.twitter_username }}" target="_blank" rel="noopener noreferrer"><i data-lucide="at-sign"></i>{{ c.twitter_username }}</a>{% endif %}
+      </dd>
+      <dt>GitHub</dt><dd class="small">{{ c.followers }} followers · {{ c.public_repos }} public repos{% if c.is_hireable %} · <span class="text-success">available for hire</span>{% endif %}{% if c.github_created_at %} · joined {{ c.github_created_at|dt('%Y') }}{% endif %}</dd>
+      <dt>Checked</dt><dd class="small text-body-secondary">{{ c.last_fetched_at|dt or 'never' }} UTC</dd>
+    </dl>
+
+    <form class="drawer-form" hx-post="{{ base }}/lists" {{ hx|safe }}>
+      <div class="small fw-semibold mb-1">Saved lists</div>
+      <div class="d-flex flex-wrap gap-2">
+        {% for l in lists %}
+        <label class="form-check form-check-inline small m-0">
+          <input class="form-check-input" type="checkbox" name="list_ids" value="{{ l.id }}" {% if l.id in member_of %}checked{% endif %}> {{ l.name }}
+        </label>
+        {% else %}<span class="small text-body-secondary">No lists yet.</span>{% endfor %}
+      </div>
+      <div class="input-group input-group-sm mt-2">
+        <input class="form-control" name="new_list" placeholder="New list (e.g. AI Engineers)">
+        <button class="btn btn-outline-secondary">Update lists</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ================= Contact ================= -->
+  <section class="tab-pane fade {% if tab == 'contact' %}show active{% endif %}" id="dt-contact" role="tabpanel">
+    {% if c.do_not_contact %}
+    <div class="alert alert-danger py-1 px-2 small">Do-not-contact is on. Copy and export of contact details are disabled.</div>
+    {% endif %}
+    {% set shown = c.contacts | selectattr('kind', 'in', ['email','phone','linkedin','website','resume_link','other']) | list %}
+    {% if shown %}
+    <table class="table table-sm contact-table align-middle">
+      <thead><tr><th>Type</th><th>Value</th><th>Source</th><th>Verification</th><th>Permission</th><th></th></tr></thead>
+      <tbody>
+      {% for ct in shown %}
+        <tr class="{{ '' if ct.is_usable else 'text-decoration-line-through text-body-secondary' }}">
+          <td class="text-nowrap">{{ ct.kind|replace('_', ' ') }}{% if ct.is_primary %} <span class="badge text-bg-light border">primary</span>{% endif %}</td>
+          <td class="contact-val">
+            {% if ct.kind in ['linkedin','website','resume_link'] %}<a href="{{ ct.value }}" target="_blank" rel="noopener noreferrer">{{ ct.value }}</a>{% else %}{{ ct.value }}{% endif %}
+            {% if ct.is_usable and not c.do_not_contact and ct.kind in ['email','phone'] %}
+            <button class="icon-btn" data-copy="{{ ct.value }}" data-copy-label="{{ ct.kind|capitalize }}" title="Copy"><i data-lucide="copy"></i></button>
+            {% endif %}
+          </td>
+          <td class="small" title="{{ ct.source_detail or '' }}">{{ source_labels.get(ct.source, ct.source) }}</td>
+          <td>
+            <form hx-post="{{ base }}/contacts/{{ ct.id }}" hx-trigger="change" {{ hx|safe }}>
+              <select name="verification" class="form-select form-select-xs">
+                {% for v in verification_statuses %}<option {% if v == ct.verification %}selected{% endif %}>{{ v }}</option>{% endfor %}
+              </select>
+            </form>
+          </td>
+          <td>
+            <form hx-post="{{ base }}/contacts/{{ ct.id }}" hx-trigger="change" {{ hx|safe }}>
+              <select name="permission" class="form-select form-select-xs">
+                {% for v in permission_statuses %}<option {% if v == ct.permission %}selected{% endif %}>{{ v }}</option>{% endfor %}
+              </select>
+            </form>
+          </td>
+          <td class="text-nowrap">
+            {% if not ct.is_primary and ct.kind in ['email','phone','linkedin'] %}
+            <button class="icon-btn" title="Make primary" hx-post="{{ base }}/contacts/{{ ct.id }}" hx-vals='{"is_primary": "1"}' {{ hx|safe }}><i data-lucide="star"></i></button>
+            {% endif %}
+            <button class="icon-btn" title="Remove" hx-post="{{ base }}/contacts/{{ ct.id }}/delete" hx-confirm="Remove this contact?" {{ hx|safe }}><i data-lucide="trash-2"></i></button>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="small text-body-secondary">No contact information is available. GitHub only exposes what the developer chose to publish.</p>
+    {% endif %}
+
+    <form class="drawer-form" hx-post="{{ base }}/contacts" {{ hx|safe }}>
+      <div class="small fw-semibold mb-1">Add contact information</div>
+      <div class="row g-1">
+        <div class="col-3">
+          <select name="kind" class="form-select form-select-sm">
+            <option value="email">Email</option><option value="phone">Phone</option><option value="linkedin">LinkedIn</option>
+            <option value="website">Website</option><option value="resume_link">Resume link</option><option value="other">Other</option>
+          </select>
+        </div>
+        <div class="col-9"><input name="value" class="form-control form-control-sm" placeholder="Value" required></div>
+        <div class="col-4">
+          <select name="source" class="form-select form-select-sm" title="Where this came from">
+            <option value="candidate_provided">Candidate-provided</option>
+            <option value="manual" selected>Manual entry</option>
+            <option value="provider">Authorized provider</option>
+          </select>
+        </div>
+        <div class="col-3">
+          <select name="verification" class="form-select form-select-sm" title="Verification">
+            {% for v in verification_statuses %}<option {% if v == 'unverified' %}selected{% endif %}>{{ v }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-3">
+          <select name="permission" class="form-select form-select-sm" title="Contact permission">
+            {% for v in permission_statuses %}<option {% if v == 'unknown' %}selected{% endif %}>{{ v }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-2 d-grid"><button class="btn btn-sm btn-outline-primary">Add</button></div>
+      </div>
+      <p class="small text-body-secondary mt-1 mb-0">Only add details the candidate shared for professional contact or that come from an authorized source.</p>
+    </form>
+  </section>
+
+  <!-- ================= Resume ================= -->
+  <section class="tab-pane fade {% if tab == 'resume' %}show active{% endif %}" id="dt-resume" role="tabpanel">
+    {% set uploads = c.resumes | selectattr('kind', 'equalto', 'upload') | list %}
+    {% set links = c.resumes | selectattr('kind', 'equalto', 'link') | list %}
+    {% set public_links = c.contacts | selectattr('kind', 'equalto', 'resume_link') | list %}
+    {% if uploads %}
+      {% set r = uploads[-1] %}
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <i data-lucide="file-text" class="i-sm text-success"></i>
+        <span class="small text-truncate">{{ r.original_filename }} · {{ (r.size_bytes or 0) // 1024 }} KB · {{ r.created_at|dt }}</span>
+        <a class="icon-btn ms-auto" href="/api/candidates/{{ c.id }}/resumes/{{ r.id }}/file?download=1" title="Download"><i data-lucide="download"></i></a>
+        <a class="icon-btn" href="/api/candidates/{{ c.id }}/resumes/{{ r.id }}/file" target="_blank" title="Open in new tab"><i data-lucide="external-link"></i></a>
+        <button class="icon-btn" title="Delete uploaded resume" hx-post="{{ base }}/resumes/{{ r.id }}/delete" hx-confirm="Delete this resume file?" {{ hx|safe }}><i data-lucide="trash-2"></i></button>
+      </div>
+      {% if r.content_type == 'application/pdf' %}
+      <iframe class="resume-frame" src="/api/candidates/{{ c.id }}/resumes/{{ r.id }}/file" title="Resume preview"></iframe>
+      {% else %}
+      <p class="small text-body-secondary">Preview is available for PDF files. Download to view this Word document.</p>
+      {% endif %}
+    {% endif %}
+
+    {% if links or public_links %}
+    <div class="small fw-semibold mt-2 mb-1">Resume links</div>
+    <ul class="list-unstyled small mb-2">
+      {% for r in links %}<li class="d-flex align-items-center gap-2"><i data-lucide="link" class="i-xs"></i><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer" class="text-truncate">{{ r.url }}</a>
+        <span class="text-body-secondary">({{ source_labels.get(r.source, r.source) }})</span>
+        <button class="icon-btn ms-auto" title="Remove link" hx-post="{{ base }}/resumes/{{ r.id }}/delete" {{ hx|safe }}><i data-lucide="x"></i></button></li>{% endfor %}
+      {% for ct in public_links %}<li class="d-flex align-items-center gap-2"><i data-lucide="link" class="i-xs"></i><a href="{{ ct.value }}" target="_blank" rel="noopener noreferrer" class="text-truncate">{{ ct.value }}</a>
+        <span class="text-body-secondary">({{ source_labels.get(ct.source, ct.source) }}, {{ ct.verification }})</span></li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if not uploads and not links and not public_links %}
+    <p class="small text-body-secondary">{{ na() }} No resume has been shared or uploaded.</p>
+    {% endif %}
+
+    <form class="drawer-form" hx-post="{{ base }}/resume" hx-encoding="multipart/form-data" {{ hx|safe }}>
+      <div class="small fw-semibold mb-1">{{ 'Replace' if uploads else 'Upload' }} resume (PDF or DOCX, max {{ resume_max_mb }} MB)</div>
+      <div class="input-group input-group-sm">
+        <input type="file" name="file" class="form-control" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+        <button class="btn btn-outline-primary">{{ 'Replace' if uploads else 'Upload' }}</button>
+      </div>
+    </form>
+    <form class="drawer-form" hx-post="{{ base }}/resume-link" {{ hx|safe }}>
+      <div class="input-group input-group-sm">
+        <input name="url" class="form-control" placeholder="Or add a resume link (https://...)" required>
+        <button class="btn btn-outline-secondary">Add link</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ================= Technical ================= -->
+  <section class="tab-pane fade {% if tab == 'technical' %}show active{% endif %}" id="dt-technical" role="tabpanel">
+    <dl class="kv">
+      <dt>Languages</dt><dd>{% for l in c.languages %}<span class="chip">{{ l }}</span>{% else %}{{ na() }}{% endfor %}</dd>
+      <dt>Skills</dt><dd>{% for s in c.skills %}<span class="chip">{{ s }}</span>{% else %}{{ na() }}{% endfor %}</dd>
+      <dt>Activity</dt><dd>{{ c.recent_contributions }} contributions in the search window · last push {{ c.last_active_at|ago }}</dd>
+    </dl>
+    <div class="small fw-semibold mb-1">Recent public repositories</div>
+    {% for r in c.repositories %}
+    <div class="repo">
+      <div class="d-flex align-items-center gap-2">
+        <a href="{{ r.url }}" target="_blank" rel="noopener noreferrer" class="fw-medium text-truncate">{{ r.name }}</a>
+        {% if r.primary_language %}<span class="chip">{{ r.primary_language }}</span>{% endif %}
+        <span class="ms-auto small text-body-secondary text-nowrap"><i data-lucide="star" class="i-xs"></i> {{ r.stars }} · {{ r.pushed_at|ago }}</span>
+      </div>
+      {% if r.description %}<div class="small text-body-secondary text-truncate-2">{{ r.description }}</div>{% endif %}
+      {% if r.topics %}<div>{% for t in r.topics %}<span class="chip chip-sm">{{ t }}</span>{% endfor %}</div>{% endif %}
+    </div>
+    {% else %}<p class="small text-body-secondary">No public repositories recorded.</p>{% endfor %}
+  </section>
+
+  <!-- ================= Recruitment ================= -->
+  <section class="tab-pane fade {% if tab == 'recruitment' %}show active{% endif %}" id="dt-recruitment" role="tabpanel">
+    <form class="drawer-form" hx-post="{{ base }}/recruitment" {{ hx|safe }}>
+      <div class="row g-2">
+        <div class="col-6">
+          <label class="form-label small mb-0">Status</label>
+          <select name="status" class="form-select form-select-sm" {% if c.do_not_contact %}disabled{% endif %}>
+            {% for s in statuses %}<option {% if s == c.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+          </select>
+          {% if c.do_not_contact %}<input type="hidden" name="status" value="Do not contact">{% endif %}
+        </div>
+        <div class="col-6">
+          <label class="form-label small mb-0">Tags (comma separated)</label>
+          <input name="tags" class="form-control form-control-sm" value="{{ (rec.tags if rec else [])|join(', ') }}" placeholder="python, senior, remote">
+        </div>
+        <div class="col-12">
+          <label class="form-label small mb-0">Notes</label>
+          <textarea name="notes" class="form-control form-control-sm" rows="5" placeholder="Private recruiter notes">{{ rec.notes if rec and rec.notes else '' }}</textarea>
+        </div>
+      </div>
+      <div class="d-flex mt-2"><button class="btn btn-sm btn-primary ms-auto">Save</button></div>
+    </form>
+
+    <form class="drawer-form" hx-post="{{ base }}/events" {{ hx|safe }}>
+      <div class="small fw-semibold mb-1">Log a contact</div>
+      <div class="row g-1">
+        <div class="col-3"><select name="channel" class="form-select form-select-sm"><option>email</option><option>phone</option><option>linkedin</option><option>other</option></select></div>
+        <div class="col-3"><select name="direction" class="form-select form-select-sm"><option value="outbound">Outbound</option><option value="inbound">Inbound</option></select></div>
+        <div class="col-6"><div class="input-group input-group-sm"><input name="summary" class="form-control" placeholder="What happened?" required><button class="btn btn-outline-secondary">Log</button></div></div>
+      </div>
+    </form>
+
+    <div class="small fw-semibold mt-3 mb-1">Contact history</div>
+    {% for e in c.events %}
+    <div class="event small"><span class="text-body-secondary text-nowrap">{{ e.occurred_at|dt }}</span>
+      <span class="chip chip-sm">{{ e.direction }} · {{ e.channel }}</span> {{ e.summary }}</div>
+    {% else %}<p class="small text-body-secondary">No contact recorded yet.</p>{% endfor %}
+
+    <div class="dnc-box mt-3">
+      {% if c.do_not_contact %}
+        <div class="small"><b>Do not contact</b>{% if rec and rec.opted_out_at %} · opted out {{ rec.opted_out_at|dt }}{% endif %}</div>
+        <form hx-post="{{ base }}/dnc" {{ hx|safe }} hx-confirm="Remove do-not-contact? Only do this if the candidate asked to be contacted again.">
+          <input type="hidden" name="value" value="0"><button class="btn btn-sm btn-outline-secondary mt-1">Remove do-not-contact</button>
+        </form>
+      {% else %}
+        <form hx-post="{{ base }}/dnc" {{ hx|safe }} class="d-flex align-items-center gap-2 flex-wrap">
+          <input type="hidden" name="value" value="1">
+          <label class="form-check small m-0"><input class="form-check-input" type="checkbox" name="opt_out" value="1"> Candidate opted out (revoke all contact permissions)</label>
+          <button class="btn btn-sm btn-outline-danger ms-auto">Mark do-not-contact</button>
+        </form>
+      {% endif %}
+      <button class="btn btn-sm btn-link text-danger p-0 mt-2" onclick="dsDeleteCandidate({{ c.id }})">Delete candidate and all stored data</button>
+    </div>
+  </section>
+</div>

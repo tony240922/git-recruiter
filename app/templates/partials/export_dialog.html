@@ -1,0 +1,90 @@
+<div x-data="exportDialog()" x-cloak>
+  <div class="modal fade" tabindex="-1" x-ref="modal" aria-labelledby="exportTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title fs-6" id="exportTitle"><i data-lucide="file-down" class="i-sm"></i> Export candidates</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <template x-if="!result">
+            <div class="row g-3">
+              <div class="col-md-5">
+                <div class="form-label small fw-semibold">What to export</div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" id="ex-sel" value="selected" x-model="scope" :disabled="!ctx.selectedCount">
+                  <label class="form-check-label" for="ex-sel">Selected candidates <span class="text-body-secondary" x-text="'(' + ctx.selectedCount + ')'"></span></label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" id="ex-filt" value="filtered" x-model="scope">
+                  <label class="form-check-label" for="ex-filt">Current filtered results <span class="text-body-secondary" x-text="'(' + ctx.totalFiltered + ')'"></span></label>
+                </div>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" id="ex-list" value="list" x-model="scope">
+                  <label class="form-check-label" for="ex-list">Saved list</label>
+                </div>
+                <select class="form-select form-select-sm mt-1" x-model="listId" x-show="scope === 'list'">
+                  <option value="">Choose a list...</option>
+                  <template x-for="l in lists" :key="l.id"><option :value="l.id" x-text="l.name + ' (' + l.count + ')'"></option></template>
+                </select>
+
+                <div class="form-label small fw-semibold mt-3">Format</div>
+                <div class="btn-group btn-group-sm" role="group">
+                  <input type="radio" class="btn-check" id="fmt-xlsx" value="xlsx" x-model="format">
+                  <label class="btn btn-outline-secondary" for="fmt-xlsx">Excel (.xlsx)</label>
+                  <input type="radio" class="btn-check" id="fmt-csv" value="csv" x-model="format">
+                  <label class="btn btn-outline-secondary" for="fmt-csv">CSV</label>
+                </div>
+
+                <div class="form-label small fw-semibold mt-3">Rows</div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="ex-auth" x-model="onlyAuthorized">
+                  <label class="form-check-label small" for="ex-auth">Only candidates with authorized contact info</label>
+                </div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="ex-res" x-model="onlyResume">
+                  <label class="form-check-label small" for="ex-res">Only candidates with resumes</label>
+                </div>
+                <p class="small text-body-secondary mt-2 mb-0">
+                  Exports include authorized contact data only. Revoked or invalid contacts and do-not-contact candidates are exported without contact details.
+                </p>
+              </div>
+              <div class="col-md-7">
+                <div class="d-flex align-items-center mb-1">
+                  <span class="form-label small fw-semibold mb-0">Columns</span>
+                  <div class="ms-auto small">
+                    <a href="#" @click.prevent="setCols('default')">Default</a> · <a href="#" @click.prevent="setCols('all')">All</a>
+                  </div>
+                </div>
+                <div class="export-cols">
+                  <template x-for="(label, key) in allColumns" :key="key">
+                    <label class="form-check small">
+                      <input class="form-check-input" type="checkbox" :checked="columns.includes(key)" @change="toggleCol(key)">
+                      <span class="form-check-label" x-text="label"></span>
+                    </label>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </template>
+          <template x-if="result">
+            <div class="text-center py-3">
+              <i data-lucide="circle-check" class="text-success" style="width:40px;height:40px"></i>
+              <p class="mt-2 mb-1"><b x-text="result.row_count"></b> candidates exported to <code x-text="result.file_name"></code></p>
+              <div class="d-flex justify-content-center gap-2 mt-3">
+                <a class="btn btn-sm btn-primary" :href="'/api/exports/' + result.id + '/download'"><i data-lucide="download" class="i-sm"></i> Download</a>
+                <button class="btn btn-sm btn-outline-secondary" @click="openFolder()"><i data-lucide="folder-open" class="i-sm"></i> Open export folder</button>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="modal-footer py-2" x-show="!result">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-sm btn-primary" @click="submit()" :disabled="busy || (scope === 'list' && !listId)">
+            <span x-show="busy" class="spinner-border spinner-border-sm"></span> Export
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

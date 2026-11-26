@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ app_name }}{% endblock %}
+{% block heading %}Settings{% endblock %}
+
+{% block content %}
+<div class="page-pad settings-grid" x-data="settingsPage({{ {'runtime': prefs.runtime, 'folder': prefs.export.folder or '', 'has_token': has_token} | tojson | forceescape }})">
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="key-round" class="i-sm"></i> GitHub access <span class="text-body-secondary fw-normal">(optional)</span></h2>
+    <p class="small text-body-secondary">DevSource works without a token, using GitHub's public limits: about 60 requests per hour, so roughly
+      30 profiles per hour (searches pause and continue automatically). A token is optional and makes searches ~100x faster
+      (5,000 requests per hour, 20 profiles per request); it also adds pinned projects and contribution counts. No scopes are needed.
+      It is stored only in the local <code>.env</code> file, never in the browser, logs or exports.</p>
+    <div class="small mb-2">Mode: <b x-text="hasToken ? 'Token (fast)' : 'No token (public limits)'"></b></div>
+    <div class="input-group input-group-sm">
+      <input type="password" class="form-control" placeholder="Paste a new token (github_pat_... or ghp_...)" x-model="token" autocomplete="off">
+      <button class="btn btn-primary" @click="saveToken()" :disabled="!token.trim()">Save token</button>
+    </div>
+    <div class="d-flex gap-2 mt-2">
+      <button class="btn btn-sm btn-outline-secondary" @click="check()"><i data-lucide="plug-zap" class="i-sm"></i> Test connection</button>
+      <button class="btn btn-sm btn-link text-danger" x-show="hasToken" @click="clearToken()">Remove token</button>
+    </div>
+    <div class="small mt-2" x-show="checkResult" x-text="checkResult"></div>
+  </section>
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="sliders-horizontal" class="i-sm"></i> Search engine</h2>
+    <div class="row g-2">
+      <div class="col-6">
+        <label class="form-label small mb-0">Concurrent GraphQL requests (1-8)</label>
+        <input type="number" min="1" max="8" class="form-control form-control-sm" x-model.number="runtime.concurrency">
+      </div>
+      <div class="col-6">
+        <label class="form-label small mb-0">Profile cache (days, 0 = off)</label>
+        <input type="number" min="0" max="90" class="form-control form-control-sm" x-model.number="runtime.profile_cache_days">
+      </div>
+    </div>
+    <p class="small text-body-secondary mt-2 mb-0">The cache stores recently checked public profiles so repeated searches don't spend API requests on them. Entries older than this are deleted automatically.</p>
+    <p class="small text-body-secondary">Default search filters are remembered automatically from your last search; use presets in the finder for named configurations.</p>
+    <div><button class="btn btn-sm btn-primary" @click="saveRuntime()">Save</button></div>
+  </section>
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="folder-down" class="i-sm"></i> Exports</h2>
+    <label class="form-label small mb-0">Export folder</label>
+    <input class="form-control form-control-sm" x-model="folder" placeholder="{{ data_dir }}\exports (default)">
+    <div class="mt-2"><button class="btn btn-sm btn-primary" @click="saveRuntime()">Save</button></div>
+  </section>
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="shield-check" class="i-sm"></i> Data retention &amp; privacy</h2>
+    <label class="form-label small mb-0">Auto-delete untouched, unsaved candidates after (days, 0 = never)</label>
+    <input type="number" min="0" class="form-control form-control-sm" x-model.number="runtime.retention_days">
+    <p class="small text-body-secondary mt-1">Never deletes saved or listed candidates, anyone with notes, a status change, a phone number or a resume. Runs at startup.</p>
+    <div class="d-flex gap-2">
+      <button class="btn btn-sm btn-primary" @click="saveRuntime()">Save</button>
+      <button class="btn btn-sm btn-outline-secondary" @click="runRetention()">Run retention now</button>
+    </div>
+    <hr>
+    <div class="small">Data folder: <code>{{ data_dir }}</code> (database, resumes up to {{ resume_max_mb }} MB each, exports, logs). It is excluded from git.
+      Keep it on an encrypted drive (BitLocker) to protect candidate data at rest.</div>
+    <div class="input-group input-group-sm mt-2">
+      <input class="form-control" placeholder="Type DELETE to erase all candidates, resumes and history" x-model="confirmDelete">
+      <button class="btn btn-outline-danger" @click="deleteAll()" :disabled="confirmDelete !== 'DELETE'">Delete all data</button>
+    </div>
+  </section>
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="palette" class="i-sm"></i> Appearance</h2>
+    <button class="btn btn-sm btn-outline-secondary" @click="$store.app.toggleTheme()">Toggle light / dark</button>
+    <p class="small text-body-secondary mt-2 mb-0">Table columns, widths, order, page size and row density are saved automatically as you change them.</p>
+  </section>
+
+  <section class="card card-body">
+    <h2 class="fs-6"><i data-lucide="info" class="i-sm"></i> About</h2>
+    <div class="small">{{ app_name }} {{ app_version }} · runs only on this computer (127.0.0.1). Stop it with <code>stop.bat</code>.</div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.settingsPage = function (init) {
+    return {
+      runtime: Object.assign({ concurrency: 4, profile_cache_days: 7, retention_days: 0 }, init.runtime || {}),
+      folder: init.folder || "",
+      hasToken: !!init.has_token,
+      token: "",
+      checkResult: "",
+      confirmDelete: "",
+      async saveToken() {
+        try {
+          const r = await ds.api("/api/settings/token", { method: "PUT", json: { token: this.token.trim() } });
+          this.hasToken = r.configured; this.token = "";
+          ds.toast("Token saved", "success");
+          this.check();
+        } catch (e) { ds.toast(e.message, "danger"); }
+      },
+      async clearToken() {
+        if (!confirm("Remove the GitHub token?")) return; // eslint-disable-line no-alert
+        const r = await ds.api("/api/settings/token", { method: "PUT", json: { token: "" } });
+        this.hasToken = r.configured;
+      },
+      async check() {
+        this.checkResult = "Checking...";
+        try {
+          const r = await ds.api("/api/github/check");
+          if (r.ok) {
+            const s = r.rate.search || {}, g = r.rate.graphql || {}, c = r.rate.core || {};
+            this.checkResult = r.authenticated
+              ? `Connected as ${r.login}. Search ${s.remaining}/${s.limit}, GraphQL ${g.remaining}/${g.limit} remaining.`
+              : `GitHub is reachable without a token: ${c.remaining}/${c.limit} requests left this hour (about 30 profiles per hour).`;
+            Alpine.store("job").snap.rate = r.rate;
+          } else this.checkResult = r.message;
+        } catch (e) { this.checkResult = e.message; }
+      },
+      async saveRuntime() {
+        try {
+          await ds.api("/api/settings/runtime", { method: "PUT", json: Object.assign({}, this.runtime, { export_folder: this.folder }) });
+          ds.toast("Settings saved", "success");
+        } catch (e) { ds.toast(e.message, "danger"); }
+      },
+      async runRetention() {
+        const r = await ds.api("/api/data/retention", { method: "POST" });
+        ds.toast(`Removed ${r.candidates_removed} candidates and ${r.cache_removed} cache entries`, "secondary");
+      },
+      async deleteAll() {
+        try {
+          await ds.api("/api/data/delete-all?confirm=DELETE", { method: "POST" });
+          this.confirmDelete = "";
+          ds.toast("All candidate data deleted", "success");
+        } catch (e) { ds.toast(e.message, "danger"); }
+      },
+    };
+  };
+</script>
+{% endblock %}

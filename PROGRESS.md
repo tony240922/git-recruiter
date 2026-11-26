@@ -1,0 +1,182 @@
+# PROGRESS.md
+
+## 2026-11-25 — Save every fetched profile, 10,000 archive, Broad / Deep, database site
+
+### Completed
+- **Every fetched profile is saved** (qualified, needs review and rejected) in the new `profiles` table (migration **0004**):
+  parsed fields + qualification + how it was found + the full GitHub response (`raw`). One row per GitHub account.
+- **Archive at 10,000** (`services/profile_archive.py`): after each batch, if the table holds more than
+  `DEVSOURCE_PROFILE_LIMIT` (default 10,000) profiles, all of them are written to `devsource-profiles-<time>.xlsx` in the
+  export folder (listed on the Exports page), then the table is cleared. The file is written before anything is deleted.
+  Candidates, notes, statuses, resumes and lists are not touched.
+- **Broad / Deep** replace Direct / Network / Hybrid in the finder. Broad = GitHub search by filters (`direct`);
+  Deep = the same, then the followers / following of the first 5 qualified matches, 2 levels, 50 per list (`hybrid`).
+  The API also accepts `mode: "broad" | "deep"`.
+- **Removed from the UI**: seed usernames, depth / connections / auto-seed settings, presets, min account age,
+  "any contact link", "keep incomplete for review" (always on), "ignore cache".
+- **Database site** (`app/viewer.py`, `templates/viewer/index.html`, `static/js/viewer.js`): a separate, read-only site on
+  `DEVSOURCE_VIEWER_PORT` (default 8766), started and stopped with DevSource by `scripts/server.py` (skipped if the port
+  is busy). Search (every word across name, username, location, company, bio, email, links, languages, skills), filters
+  (qualification, country, language, email / LinkedIn / portfolio), sorting, paging, a detail panel and an Excel download
+  of the current results (temporary file, deleted after sending). Only GET is accepted. Linked from the sidebar.
+- The store was seeded with the 1,078 profiles already in the local cache (no API calls; outcome "Not checked" unless
+  the person is a candidate). Backup before migration 0004: `data\devsource.db.bak-before-0004`.
+- Tests: 87 pass (archive, database site search / read-only / download, every-profile saving, Broad / Deep). Ruff clean.
+- Live: Broad search #9 (Boise, max 5) processed 100 profiles; the store grew 1,078 → 1,177 including the 65 rejected.
+  Database site and finder checked in the browser.
+
+### Not verified
+- An actual archive run at 10,000 on real data (tested with a small limit only).
+- Deep search live after the rename (it is the same engine path as the hybrid search verified earlier).
+
+## 2026-11-25 — Portfolio, optional token, simpler UI
+
+### Completed
+- **Portfolio**: GraphQL now fetches pinned projects + repo homepages (`queries.py`); `parsing.extract_portfolio` picks the
+  portfolio link (website field → personal bio link → `<login>.github.io`) and projects (pinned, else best-starred).
+  Migration **0003** (`candidates.portfolio_url / portfolio / has_portfolio`). Portfolio column, filter chip, drawer
+  section, export columns. Existing 278 candidates back-filled from the profile cache (165 have a site). Links are recorded,
+  never fetched.
+- **Token optional**: without a token, profiles come from the public REST API (`client.fetch_profile_rest`, 2 requests each,
+  `parsing.rest_to_node`); about 30 profiles/hour, waits for the hourly limit automatically. No contribution counts → activity
+  can be *unknown*; no pinned items or social accounts. Token still used if present (your `.env` still has one).
+- **UI**: one search row (mode, seeds, location, language, active, max, Search) + "More options"; one-line progress strip
+  with Details; All / Qualified / Needs review switch + Email / LinkedIn / Portfolio chips; 10 default columns (Phone,
+  Resume, Company, GitHub in the column chooser); 3 row actions; simpler status bar; refreshed light/dark styling.
+  Static files are versioned (`asset()`), so browsers never run stale JS.
+- Tests: 82 pass, ruff clean. Live: pinned projects via GraphQL and token-less REST verified on a real profile; finder,
+  drawer, dark mode and Settings checked in the browser.
+
+### Not verified
+- A full token-less search run (only single-profile REST fetches were tested live).
+- Saved / History / Exports pages after the restyle (rendered by tests, not looked at).
+
+## 2026-11-25 — Phase 6: hybrid graph-based discovery
+
+### Completed
+- Search modes **direct / network / hybrid** (`services/search_service.py`, rewritten around one pipeline:
+  discover → register in the job's seen-set → fetch (cache first, batched GraphQL) → qualify → store).
+  Network = BFS over seeds' public followers / following (REST, `client.user_connections`, `client.get_user`), bounded by depth,
+  connections per profile, request budget and max qualified. Only seeds and self-qualified developers are expanded.
+- **Qualification** with pass / fail / unknown per criterion (`services/matching.py: qualify`, `location.location_verdict`):
+  unknown-only → "Needs review" candidate; explicit other countries fail; experience always unknown. Manual review in the drawer.
+- Migration **0002**: `candidates.qualification(_status)`, `search_jobs.mode/review/rejected/duplicates`,
+  `search_job_results` outcome + qualification + provenance, new `search_job_profiles` (traversal state, cleared on finish).
+- UI: mode selector, seeds/depth/connections/auto-seeds, request budget, "keep incomplete profiles for review"; progress strip
+  with qualified / review / rejected / duplicates / API budget / depth / seeds / frontier; Qualification column + filter;
+  drawer qualification box with provenance and review buttons; History shows mode, seeds and counters.
+- Bugs fixed on the way: "Any country" rejected every profile (`Criteria` received `"ANY"` as a country code);
+  "Any time" activity (0) was silently turned into 90 days (`normalize_params.num` treated 0 as missing); profile cache is
+  now looked up by GitHub id (node ids can change format between REST and GraphQL).
+- Tests: 73 pass (13 new: 9 network / hybrid job tests, client endpoint tests, API validation + manual review; matching and
+  location tests rewritten for verdicts). `ruff check .` clean.
+
+### Verified live (real GitHub, this PC)
+- Migration 0002 applied to the real DB (backup: `data\devsource.db.bak-before-0002`); 200 candidates and job 2 intact.
+- Network search #3 from seed @gvanrossum (depth 1, 30 connections, max 10, budget 60): completed in 66 s with 11 API calls;
+  35 discovered, 8 qualified, 3 need review (no usable location), 24 rejected, 0 errors. GitHub sent 502s; a 20-profile batch was
+  split in two and both halves succeeded. Traversal rows were deleted on completion.
+- Browser check: finder modes and fields, progress strip, Qualification column / filter, drawer box, Mark qualified → Undo
+  round-trip, History page. No console errors.
+- Found and fixed in the browser: the request-budget field (`min=20 step=50`) made the default 1000 invalid, so Start Search
+  silently did nothing while Advanced filters were collapsed. Number fields no longer use `step`.
+
+- Hybrid search #4 (Missoula, Python, max 40, 2 auto seeds, depth 2, 20 connections, budget 120): completed in 3 min with
+  26 API calls, 0 errors. All three phases ran: direct gave 18 qualified + 2 review and ran out below its half-target (20);
+  network explored @arthur-e and @glesica, then @typesend (qualified at depth 1) to depth 2; final direct phase had nothing
+  left. 19 qualified, 9 review, 153 rejected, 16 duplicates skipped, no duplicate results. Two 502'd batches were split and
+  recovered. Traversal rows deleted.
+
+### Found in the live run, then fixed
+- **Location detection missed many foreign places**: "Tallinn, Estonia", "Barrie, ON" (Canada) and "Rio de Janeiro" came out
+  *unknown* → Needs review instead of rejected (3 of 8 network review profiles).
+- Fix (`services/location.py`): full country list (incl. common native spellings and CJK names), Canadian provinces and
+  upper-case province codes (ON, BC, QC...), ~180 major non-US cities, compiled into one regex. Names that are also common
+  US places (Georgia, Jersey, Cambridge, Toledo, Alexandria, Victoria...) are left out, and US detection still runs first,
+  so "Paris, TX" / "Athens, GA" / "Ontario, CA" stay US. 3 new location tests; 76 tests pass, ruff clean.
+- Stored data: a one-off re-check of 'Needs review' candidates (no manual decision, location unknown) recomputed the location
+  verdict with each one's search criteria. @tormi, @tsloughter and @emerleite moved to *Not qualified*; the other 9 stay in
+  review (no usable location). Search history rows were not changed. Server restarted on the new code.
+- Still ambiguous by design: a foreign place spelled like a US state or code ("Tbilisi, Georgia", "Berlin, DE") counts as US.
+
+### Not verified
+- Depth 3 against real GitHub (mocked tests only).
+- Dark theme for the new badges (styles added, not looked at).
+
+## 2026-11-25 — First Windows run + search-crash fix
+
+### Verified on the Windows PC
+- `setup.bat` had been run; the server starts and `/api/health` answers.
+- Full `pytest`: **48 passed** before the fix (the 20 API / client / search-job tests run for the first time), **55 passed** after.
+  `ruff check .` clean.
+- Live searches: job 1 failed cleanly (no token yet). Job 2 (US, Python, 90 days, max 200) matched 51 of 200
+  processed profiles, then **crashed on page 3**.
+
+### Bug fixed: one bad GitHub response stopped the whole search
+- Cause: after a burst of 502s on the 20-profile GraphQL query, GitHub answered with a body that was not JSON.
+  `resp.json()` raised `JSONDecodeError`, which is not a `GitHubError`, so it escaped the per-batch handler and failed the job.
+- `integrations/github/client.py`: `request()` is now `request_json()` and returns the parsed body. A body that is not a
+  JSON object is retried with backoff like a 5xx. New `GitHubServerError` when GitHub keeps failing (5xx, not JSON,
+  GraphQL "timeout" errors). Per-call `retries` budget; rate-limit waits now have their own counter, so they no longer
+  use up the server-error retries.
+- `services/search_service.py`: `_fetch_batch()` retries a profile batch of more than 5 only twice, then fetches it as two
+  halves (20 → 10 → 5). A batch that still fails is recorded as a job error and the search continues.
+- Tests: 5 client tests, 2 job tests (a heavy batch is split and nothing is lost; a body that is not JSON costs one 5-profile batch,
+  not the job). Fixed `tests/test_search_job.py` failing when run on its own (it never created the temp data folder).
+
+### Live check after the fix
+- Restarted the server and resumed job 2 from its checkpoint (page 3): **completed**, 200/200 matched from 804 processed,
+  63 API calls, 4 min total. GitHub sent two 502s and one 504 during the run; all recovered on retry, no batch had to be
+  split, no new job errors. 200 candidates, no duplicate GitHub ids; 103 have an email, 29 a LinkedIn.
+- The exact failure from the first run (a body that is not JSON) did not recur, so that path is covered by tests only.
+
+### Bug fixed: stop.bat force-killed the server whenever a DevSource tab was open
+- Cause (reproduced): the open `/api/search/events` SSE stream never ends, and uvicorn 0.54 waits for open responses
+  with no timeout (`timeout_graceful_shutdown=None`). `manage.py stop` gave up after 20 s and ran `taskkill`, so the
+  app's own shutdown (lifespan) never ran. Measured: 26.7 s, force-killed.
+- `routers/search.py`: the event stream ends once `server.should_exit` is set (stop.bat or Ctrl+C).
+  `scripts/server.py`: `timeout_graceful_shutdown=5` as a backstop for any other open connection.
+- Test: `test_event_stream_ends_when_server_stops`. 56 tests pass, ruff clean.
+- Live: with the stream held open, stop now takes 1.5 s, the stream is closed by the server, and "DevSource stopped" is logged.
+
+### Pending
+- Visual pass in a real browser (light + dark) and tuning column widths.
+- If 502s stay frequent, consider lowering `graphql_batch_size` (config.py, currently 20).
+
+## 2026-11-25 — Initial build (all phases)
+
+### Completed
+- Planning docs: CLAUDE.md, PROJECT_MASTER.md, IMPLEMENTATION_PLAN.md, UI_DESIGN.md, README.md.
+- Backend: config, DB, 14-table schema + Alembic migration, GitHub REST/GraphQL client, sharded search engine with
+  checkpoint/resume/pause/cancel, profile cache, matching, location normalization, candidate/contact/resume/list/preset/
+  preferences/export/retention services, JSON + HTMX routers, SSE progress, security middleware, redacted JSON logging.
+- Frontend: base shell (sidebar, top bar, drawer, status bar, export dialog), Finder, Saved, History, Exports, Settings;
+  Tabulator workspace with persisted layout; light/dark.
+- Windows: setup.bat, start.bat, stop.bat (single instance, graceful shutdown, background server, auto browser).
+- Tests: 48 test functions across 8 modules (28 pure-logic, 20 integration with mocked GitHub + temp DB).
+
+### Verification actually performed (build sandbox, no network)
+- `ruff check .` — all checks passed.
+- `python -m compileall` — all modules compile.
+- `pytest` — **28 passed** (location, query builder, parsing/contact policy, matching, export format/injection).
+  **3 modules skipped** (`test_api.py`, `test_github_client.py`, `test_search_job.py`; 20 tests) because FastAPI, SQLAlchemy and
+  HTTPX could not be installed in the sandbox. They must be run on the Windows PC.
+- All Jinja templates rendered with mock data under `StrictUndefined` (finder, saved, history, exports, settings, drawer in
+  several states).
+- All JS files pass `node --check`.
+- **Not yet verified**: running server, migrations against real SQLite, live GitHub calls, browser rendering/visual layout,
+  Tabulator/HTMX/Alpine behaviour, .bat scripts on Windows.
+
+### Pending
+- First Windows run + full pytest (see IMPLEMENTATION_PLAN.md checklist); fix anything it reveals.
+- Visual pass in a real browser (light + dark) and tuning column widths.
+
+### Known issues / risks
+- When a search resumes mid-page, that page is re-processed: no duplicate candidates/results, but the
+  discovered/processed counters can over-count by up to one page.
+- A cached profile is re-used only for the same activity window; changing the window re-fetches.
+- Experience level is approximated by account age (advanced filter); GitHub has no reliable signal.
+- `Washington` (state) vs Washington DC is resolved by "DC" in the text only.
+
+### Architectural decisions
+- See PROJECT_MASTER.md §2 and §7 (complexity review).

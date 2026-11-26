@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Search History · {{ app_name }}{% endblock %}
+{% block heading %}Search History{% endblock %}
+
+{% macro params_summary(p) -%}
+  {% set mode = p.mode or 'direct' %}
+  <span class="chip">{{ {'direct': 'Broad', 'network': 'Network', 'hybrid': 'Deep'}.get(mode, mode) }}</span>
+  {%- if mode != 'direct' and p.seeds %} seeds {{ p.seeds|map('string')|map('truncate', 40)|join(', ') }} · depth {{ p.max_depth }} ·{% endif %}
+  {{ {'US': 'United States', 'IN': 'India', 'ANY': 'Any country'}.get(p.country, p.country) }}{% if p.region %} / {{ p.region }}{% endif %}
+  · {{ p.language }}{% if p.role and p.role != 'All' %} · {{ p.role }}{% endif %}
+  · {{ 'any time' if not p.activity_days else 'active ' ~ p.activity_days ~ 'd' }}
+  {% if p.keywords %} · “{{ p.keywords }}”{% endif %}{% if p.company %} · @{{ p.company }}{% endif %}
+  · max {{ p.max_results }}
+{%- endmacro %}
+
+{% block content %}
+<div class="page-pad" x-data="historyPage()">
+  {% if jobs %}
+  <table class="table table-sm table-hover align-middle dense-table">
+    <thead class="sticky-top">
+      <tr><th>#</th><th>Date</th><th>Parameters</th><th class="text-end">Discovered</th><th class="text-end">Qualified</th>
+          <th class="text-end" title="Information missing: review by hand">Review</th><th class="text-end">Rejected</th>
+          <th class="text-end" title="Seen again within the search and skipped">Duplicates</th>
+          <th class="text-end">Errors</th><th class="text-end">Duration</th><th>Status</th><th class="text-end">Actions</th></tr>
+    </thead>
+    <tbody>
+      {% for j in jobs %}
+      <tr>
+        <td class="text-body-secondary">{{ j.id }}</td>
+        <td class="text-nowrap">{{ j.created_at|dt }}</td>
+        <td class="small">{{ params_summary(j.params) }}</td>
+        <td class="text-end">{{ j.discovered }}</td>
+        <td class="text-end fw-semibold">{{ j.matched }}</td>
+        <td class="text-end">{{ j.review }}</td>
+        <td class="text-end text-body-secondary">{{ j.rejected }}</td>
+        <td class="text-end text-body-secondary">{{ j.duplicates }}</td>
+        <td class="text-end {{ 'text-danger' if j.errors else 'text-body-secondary' }}">{{ j.errors }}</td>
+        <td class="text-end text-nowrap">{{ j.duration_seconds|duration }}</td>
+        <td><span class="badge st-badge-{{ j.status }}" title="{{ j.message or '' }}">{{ j.status }}</span></td>
+        <td class="text-end text-nowrap">
+          <a class="btn btn-sm btn-ghost" href="/?job={{ j.id }}" title="Open results"><i data-lucide="table" class="i-sm"></i> Results</a>
+          {% if j.status in resumable %}
+          <button class="btn btn-sm btn-outline-primary" @click="resume({{ j.id }})" title="Continue from the last checkpoint"><i data-lucide="step-forward" class="i-sm"></i> Resume</button>
+          {% endif %}
+          <a class="btn btn-sm btn-ghost" href="/?rerun={{ j.id }}" title="Load these filters into the finder"><i data-lucide="repeat" class="i-sm"></i></a>
+          <button class="btn btn-sm btn-ghost text-danger" @click="remove({{ j.id }})" title="Delete this history entry (candidates are kept)"><i data-lucide="trash-2" class="i-sm"></i></button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="small text-body-secondary">Profiles checked recently are served from the local cache instead of the GitHub API (see Settings → profile cache).</p>
+  {% else %}
+  <div class="empty"><i data-lucide="history"></i><p>No searches yet. <a href="/">Start one from the Candidate Finder.</a></p></div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.historyPage = function () {
+    return {
+      async resume(id) {
+        try { await ds.api(`/api/search/${id}/resume`, { method: "POST" }); location.href = `/?job=${id}`; }
+        catch (e) { ds.toast(e.message, "danger"); }
+      },
+      async remove(id) {
+        if (!confirm("Delete this search from history? Candidates found stay in your database.")) return; // eslint-disable-line no-alert
+        try { await ds.api(`/api/search/${id}`, { method: "DELETE" }); location.reload(); }
+        catch (e) { ds.toast(e.message, "danger"); }
+      },
+    };
+  };
+</script>
+{% endblock %}

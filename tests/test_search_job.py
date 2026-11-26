@@ -1,0 +1,179 @@
+"""End-to-end search job against a mocked GitHub (REST search + GraphQL)."""
+
+import asyncio
+
+import pytest
+
+httpx = pytest.importorskip("httpx")
+pytest.importorskip("sqlalchemy")
+pytest.importorskip("fastapi")
+
+from sqlalchemy import select  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.database import session_scope  # noqa: E402
+from app.integrations.github import client as gh_client  # noqa: E402
+from app.main import run_migrations  # noqa: E402
+from app.models import Candidate, SearchJob, SearchJobResult  # noqa: E402
+from app.services import search_service  # noqa: E402
+from tests.conftest import rest_payload, user_node  # noqa: E402
+
+TOTAL = 30
+
+
+def dev_node(i: int) -> dict:
+    # every 3rd developer lives in India -> filtered out for a US search
+    return user_node(i, location="Pune, India") if i % 3 == 0 else user_node(i)
+
+
+def github_handler(counter):
+    def handler(req: httpx.Request):
+        counter["requests"] += 1
+        counter["authorized"] += "authorization" in req.headers
+        if req.url.path.startswith("/users/dev"):  # public REST profile (used without a token)
+            login, _, rest = req.url.path.removeprefix("/users/").partition("/")
+            user, repos = rest_payload(dev_node(int(login.removeprefix("dev"))))
+            counter["rest"] += 1
+            return httpx.Response(200, json=repos if rest == "repos" else user,
+                                  headers={"x-ratelimit-resource": "core", "x-ratelimit-remaining": "50", "x-ratelimit-limit": "60"})
+        if req.url.path == "/search/users":
+            page = int(req.url.params["page"])
+            if "location:" in req.url.params["q"] and "Texas" not in req.url.params["q"] and "United States" not in req.url.params["q"]:
+                return httpx.Response(200, json={"total_count": 0, "items": []})
+            items = [{"id": 1000 + i, "node_id": f"U_node{i}", "login": f"dev{i}", "type": "User"}
+                     for i in range(TOTAL)] if page == 1 else []
+            return httpx.Response(200, json={"total_count": TOTAL, "items": items},
+                                  headers={"x-ratelimit-resource": "search", "x-ratelimit-remaining": "28", "x-ratelimit-limit": "30"})
+        if req.url.path == "/graphql":
+            counter["graphql"] += 1
+            import json
+            ids = json.loads(req.content)["variables"]["ids"]
+            if counter["graphql_fail"] and (failure := counter["graphql_fail"](ids)) is not None:
+                return failure
+            nodes = [dev_node(int(nid.replace("U_node", ""))) for nid in ids]
+            return httpx.Response(200, json={"data": {"rateLimit": {"remaining": 4900, "limit": 5000}, "nodes": nodes}})
+        return httpx.Response(404)
+    return handler
+
+
+async def _nosleep(_s):
+    return None
+
+
+@pytest.fixture
+def mocked_github(monkeypatch):
+    # graphql_fail: optional ids -> httpx.Response to make GitHub fail on some profile batches
+    counter = {"requests": 0, "graphql": 0, "rest": 0, "authorized": 0, "graphql_fail": None}
+    real = gh_client.GitHubClient
+
+    def factory(token, **kw):
+        kw.setdefault("transport", httpx.MockTransport(github_handler(counter)))
+        kw.setdefault("sleep", _nosleep)  # retries and backoff without real waiting
+        return real(token, **kw)
+    monkeypatch.setattr(search_service, "GitHubClient", factory)
+    get_settings().ensure_dirs()  # this module may run before anything else creates the temp data dir
+    run_migrations()
+    return counter
+
+
+async def run_job(params):
+    mgr = search_service.SearchJobManager()
+    job_id = await mgr.start(params)
+    await asyncio.wait_for(mgr._task, timeout=20)
+    return mgr, job_id
+
+
+async def test_search_finds_filters_and_dedupes(mocked_github):
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "language": "Python", "max_results": 100})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.discovered == TOTAL
+        assert job.matched == TOTAL - len(range(0, TOTAL, 3))
+        results = db.scalars(select(SearchJobResult).where(SearchJobResult.job_id == job_id)).all()
+        assert len(results) == job.matched
+        # nobody from India stored as a candidate
+        assert not db.scalars(select(Candidate).where(Candidate.country_code == "IN")).all()
+        c = db.scalars(select(Candidate).where(Candidate.login == "dev2")).one()
+        assert c.has_email and c.has_linkedin and not c.has_phone
+
+    graphql_first = mocked_github["graphql"]
+    # second identical search: profiles come from the cache, no GraphQL calls, no duplicate candidates
+    mgr2, job2 = await run_job({"country": "US", "region": "Texas", "language": "Python", "max_results": 100})
+    assert mocked_github["graphql"] == graphql_first
+    with session_scope() as db:
+        assert db.get(SearchJob, job2).cache_hits == TOTAL
+        assert len(db.scalars(select(Candidate).where(Candidate.login == "dev2")).all()) == 1
+
+
+async def test_max_results_respected(mocked_github):
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "max_results": 5, "ignore_cache": True})
+    with session_scope() as db:
+        assert db.get(SearchJob, job_id).matched == 5
+
+
+async def test_interrupted_job_resumes_from_checkpoint(mocked_github):
+    with session_scope() as db:
+        job = SearchJob(status="interrupted", params=search_service.normalize_params({"country": "US", "region": "Texas"}),
+                        checkpoint={"shards": [{"location": "Texas"}], "shard_index": 0, "page": 1}, error_log=[])
+        db.add(job)
+        db.flush()
+        job_id = job.id
+    mgr = search_service.SearchJobManager()
+    await mgr.resume(job_id)
+    await asyncio.wait_for(mgr._task, timeout=20)
+    with session_scope() as db:
+        assert db.get(SearchJob, job_id).status == "completed"
+
+
+async def test_works_without_a_token_over_the_public_rest_api(mocked_github, monkeypatch):
+    monkeypatch.setattr(get_settings(), "github_token", None)
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.matched == TOTAL - len(range(0, TOTAL, 3))  # same people as with a token
+        c = db.scalars(select(Candidate).where(Candidate.login == "dev2")).one()
+        assert c.portfolio_url == "https://dev2.example.com" and c.qualification["criteria"]["activity"] == "pass"
+    assert mocked_github["graphql"] == 0  # GraphQL needs a token
+    assert mocked_github["rest"] == 2 * TOTAL  # /users/{login} + /users/{login}/repos per profile
+    assert mocked_github["authorized"] == 0  # no token is ever sent
+    assert not mgr.progress.authenticated
+
+
+US_DEVS = TOTAL - len(range(0, TOTAL, 3))
+
+
+async def test_heavy_profile_batch_is_split_not_lost(mocked_github):
+    # GitHub times out (502) on the 20-profile batch but answers smaller ones
+    mocked_github["graphql_fail"] = lambda ids: httpx.Response(502) if len(ids) > 10 else None
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.errors == 0 and job.matched == US_DEVS
+    # batch 0-19: 1 try + SPLIT_RETRIES, then halves 0-9 and 10-19; batch 20-29 succeeds at once
+    assert mocked_github["graphql"] == 1 + search_service.SPLIT_RETRIES + 2 + 1
+
+
+async def test_non_json_profile_response_does_not_stop_the_search(mocked_github):
+    # Replays the first real run: GitHub answered a profile batch with a body that was not JSON
+    mocked_github["graphql_fail"] = lambda ids: httpx.Response(200, content=b"") if "U_node1" in ids else None
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.errors == 1 and "not JSON" in job.error_log[-1]["message"]
+        # only the smallest batch holding dev1 (dev0-dev4) is lost; its US developers are dev1, dev2, dev4
+        assert job.matched == US_DEVS - 3
+
+
+async def test_every_fetched_profile_is_saved_whatever_the_outcome(mocked_github):
+    from app.models import Profile
+
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        rows = db.scalars(select(Profile).where(Profile.job_id == job_id)).all()
+        assert len(rows) == TOTAL  # qualified and rejected alike
+        assert sum(r.outcome == "rejected" for r in rows) == len(range(0, TOTAL, 3))
+        assert all(r.raw and r.raw["login"] == r.login for r in rows)  # the full GitHub response is kept

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Exports · {{ app_name }}{% endblock %}
+{% block heading %}Exports{% endblock %}
+
+{% block content %}
+<div class="page-pad">
+  <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+    <button class="btn btn-sm btn-primary" onclick="window.dispatchEvent(new CustomEvent('open-export', {detail: {filter: {}, totalFiltered: 'all'}}))">
+      <i data-lucide="file-down" class="i-sm"></i> New export
+    </button>
+    <button class="btn btn-sm btn-outline-secondary" onclick="ds.api('/api/exports/open-folder', {method: 'POST'}).catch(e => ds.toast(e.message, 'danger'))">
+      <i data-lucide="folder-open" class="i-sm"></i> Open export folder
+    </button>
+    <span class="small text-body-secondary">Folder: <code>{{ folder }}</code> · change it in <a href="/settings">Settings</a></span>
+  </div>
+  {% if exports %}
+  <table class="table table-sm table-hover align-middle dense-table">
+    <thead class="sticky-top"><tr><th>Date</th><th>Scope</th><th>Format</th><th class="text-end">Rows</th><th>File</th><th class="text-end"></th></tr></thead>
+    <tbody>
+    {% for e in exports %}
+      <tr>
+        <td class="text-nowrap">{{ e.created_at|dt }}</td>
+        <td>{{ e.scope }}</td>
+        <td><span class="badge text-bg-light border">{{ e.format|upper }}</span></td>
+        <td class="text-end">{{ e.row_count }}</td>
+        <td class="small"><code>{{ e.file_name }}</code></td>
+        <td class="text-end"><a class="btn btn-sm btn-ghost" href="/api/exports/{{ e.id }}/download"><i data-lucide="download" class="i-sm"></i> Download</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty"><i data-lucide="file-down"></i><p>No exports yet. Select candidates in the finder and press Export.</p></div>
+  {% endif %}
+</div>
+{% endblock %}
