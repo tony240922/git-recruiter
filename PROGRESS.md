@@ -1,5 +1,22 @@
 # PROGRESS.md
 
+## 2026-11-27 — Git, GitHub and CI
+
+### Completed
+- **Seed developers** field restored in the finder (shown for Deep search, optional, up to 10 usernames).
+- **Git**: repository on `main`, first commit `de6f432`. Commits use `tony240922` with the GitHub private address.
+  `.gitignore` keeps out `.env`, `data/` (database, backups, exports, logs), `.venv/` and downloaded vendor assets;
+  `.gitattributes` keeps `.bat` files CRLF.
+- **Git storage**: Git could not write its index or objects anywhere under `E:\Project` (even from a normal terminal;
+  cause not found: NTFS, ACLs, Defender folder protection and renames all checked fine). The repository database is
+  therefore at `C:\Users\AAA\git-repos\github-recruiter.git`; `E:\Project\github-recruiter\.git` is a pointer file.
+  Do not delete that folder.
+- **GitHub**: https://github.com/tony240922/git-recruiter (public). Pushes use SSH with the key
+  `C:\Users\AAA\.ssh\id_ed25519_github` (set per repository via `core.sshCommand`); no token is needed.
+  Git Credential Manager's browser / device / token prompts did not work on this PC.
+- **GitHub Actions** (`.github/workflows/ci.yml`): ruff + pytest on `windows-latest` and `ubuntu-latest` for every push
+  to `main`, every pull request, and on demand. First run #1 passed on both.
+
 ## 2026-11-25 — Save every fetched profile, 10,000 archive, Broad / Deep, database site
 
 ### Completed
