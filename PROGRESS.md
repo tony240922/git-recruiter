@@ -1,5 +1,16 @@
 # PROGRESS.md
 
+## 2026-11-27 — GitHub Codespaces
+
+- `.devcontainer/devcontainer.json`: Python 3.12 container; installs requirements + UI libraries once, starts DevSource
+  on every start (`manage.py start --no-browser`), forwards 8765 (app, opens automatically) and 8766 (database site).
+- Inside a codespace (`CODESPACES` / `CODESPACE_NAME` / forwarding domain set by GitHub) the app and the database site
+  accept their forwarded `https://<name>-<port>.app.github.dev` address (host check + CSRF origin) and link to each
+  other there (`config.public_url`). The server still binds to 127.0.0.1; ports stay private to the GitHub account.
+- The `GITHUB_TOKEN` Codespaces injects for git is ignored; only a token added in Settings (`.env`) is used.
+- Tests: `tests/test_codespaces.py` (5) simulate a codespace; 92 tests pass. On a normal PC nothing changes.
+- **Not verified in a real codespace** (needs your GitHub account); the README has the steps.
+
 ## 2026-11-27 — Git, GitHub and CI
 
 ### Completed

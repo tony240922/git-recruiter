@@ -65,7 +65,7 @@ def pid_alive(pid: int) -> bool:
 def start(open_browser: bool = True) -> int:
     settings.ensure_dirs()
     if healthy():
-        print(f"DevSource is already running at {URL}")
+        print(f"DevSource is already running at {settings.app_url}")
         if open_browser:
             webbrowser.open(URL)
         return 0
@@ -96,7 +96,7 @@ def start(open_browser: bool = True) -> int:
         time.sleep(0.5)
         print(".", end="", flush=True)
         if healthy(timeout=1):
-            print(f"\nDevSource is running at {URL}")
+            print(f"\nDevSource is running at {settings.app_url}")
             print(f"Database site: {settings.viewer_url}")
             if open_browser:
                 webbrowser.open(URL)

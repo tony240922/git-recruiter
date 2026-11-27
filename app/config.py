@@ -7,10 +7,11 @@ sent to templates, API responses, logs or exports.
 from __future__ import annotations
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from pydantic import BaseModel, SecretStr, field_validator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,6 +21,35 @@ APP_NAME = "DevSource"
 APP_VERSION = "0.1.0"
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+
+
+def in_codespace() -> bool:
+    return os.getenv("CODESPACES") == "true"
+
+
+def codespace_host(port: int) -> str | None:
+    """The address GitHub Codespaces forwards `port` to (e.g. name-8765.app.github.dev), else None.
+
+    The server still binds to 127.0.0.1 inside the codespace; Codespaces' port forwarding (private to
+    your GitHub account by default) is what reaches it from your browser.
+    """
+    name, domain = os.getenv("CODESPACE_NAME", ""), os.getenv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
+    if not in_codespace() or not _HOSTNAME_RE.fullmatch(name) or not _HOSTNAME_RE.fullmatch(domain):
+        return None
+    return f"{name}-{port}.{domain}"
+
+
+def public_url(port: int) -> str:
+    """How a browser reaches `port`: the forwarded Codespaces address, or 127.0.0.1 on your own PC."""
+    host = codespace_host(port)
+    return f"https://{host}" if host else f"http://127.0.0.1:{port}"
+
+
+def allowed_hosts(port: int) -> list[str]:
+    hosts = ["127.0.0.1", "localhost", "[::1]", "testserver"]
+    forwarded = codespace_host(port)
+    return [*hosts, forwarded] if forwarded else hosts
 
 
 class Settings(BaseModel):
@@ -39,7 +69,11 @@ class Settings(BaseModel):
 
     @property
     def viewer_url(self) -> str:
-        return f"http://127.0.0.1:{self.viewer_port}"
+        return public_url(self.viewer_port)
+
+    @property
+    def app_url(self) -> str:
+        return public_url(self.port)
 
     @field_validator("host")
     @classmethod
@@ -80,6 +114,10 @@ class Settings(BaseModel):
 def _build_settings() -> Settings:
     load_dotenv(ENV_FILE, override=True)
     token = os.getenv("GITHUB_TOKEN", "").strip() or None
+    if in_codespace() and not (dotenv_values(ENV_FILE).get("GITHUB_TOKEN") or "").strip():
+        # Codespaces puts its own GITHUB_TOKEN in the environment (for git). DevSource only uses a token
+        # you add yourself (Settings writes it to .env), so the optional-token choice stays yours.
+        token = None
     data_dir = os.getenv("DEVSOURCE_DATA_DIR", "").strip()
     return Settings(
         github_token=SecretStr(token) if token else None,

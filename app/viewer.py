@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.config import APP_NAME, get_settings
+from app.config import APP_NAME, allowed_hosts, get_settings
 from app.database import session_scope
 from app.models import Profile, utcnow
 from app.repositories import preferences as prefs_repo
@@ -79,7 +79,7 @@ def to_detail(p: Profile) -> dict:
 
 def create_viewer() -> FastAPI:
     viewer = FastAPI(title=f"{APP_NAME} database", docs_url=None, redoc_url=None, openapi_url=None)
-    viewer.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
+    viewer.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(get_settings().viewer_port))
 
     @viewer.middleware("http")
     async def read_only(request: Request, call_next):
@@ -101,8 +101,7 @@ def create_viewer() -> FastAPI:
         s = get_settings()
         with session_scope() as db:
             prefs = prefs_repo.get_all(db)
-        ctx = {"request": request, "prefs": prefs, "limit": s.profile_archive_limit,
-               "app_url": f"http://127.0.0.1:{s.port}"}  # fmt: skip
+        ctx = {"request": request, "prefs": prefs, "limit": s.profile_archive_limit, "app_url": s.app_url}
         return templates.TemplateResponse(request, "viewer/index.html", ctx)
 
     @viewer.get("/api/stats")

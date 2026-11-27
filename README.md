@@ -2,11 +2,12 @@
 
 Personal developer sourcing tool. Finds software engineers through the official GitHub API and keeps their
 **authorized** professional contact information, resumes and recruitment status in a local database.
-Runs only on your computer (http://127.0.0.1:8765).
+Runs on your computer (http://127.0.0.1:8765; the database site is http://127.0.0.1:8766), or in GitHub Codespaces.
 
 ## Install (once)
 1. Install **Python 3.12+** from https://www.python.org/downloads/ — tick **"Add python.exe to PATH"**.
-2. Put this folder somewhere permanent, e.g. `C:\Users\<you>\Documents\github-recruiter`.
+2. Get the code: `git clone https://github.com/tony240922/git-recruiter.git C:\DevSource`
+   (or put this folder somewhere permanent).
 3. Double-click **`setup.bat`**. It creates `.venv`, installs dependencies, downloads the UI libraries for offline use,
    creates `.env` and the database.
 
@@ -14,10 +15,25 @@ Runs only on your computer (http://127.0.0.1:8765).
 - **Start:** double-click `start.bat` — the server starts in the background and your browser opens DevSource.
   Running it again just reopens the browser (no second server).
 - **Stop:** double-click `stop.bat`. A running search is saved and can be resumed later.
+- **Update:** `git pull` in the folder, then `stop.bat` and `start.bat` (the database is upgraded on start).
 
-## GitHub token
-Create a token at GitHub → Settings → Developer settings → Personal access tokens (fine-grained, *public repositories
-read-only* is enough; no extra permissions). Paste it in **DevSource → Settings → GitHub access** and press *Test connection*.
+## Run in GitHub Codespaces (in the browser, nothing to install)
+1. On https://github.com/tony240922/git-recruiter click **Code → Codespaces → Create codespace on main**.
+2. Wait for the setup (first time: a few minutes). DevSource starts by itself and opens in a new browser tab.
+   If it doesn't, open the **Ports** tab and click the globe icon next to **DevSource** (8765) or
+   **DevSource database** (8766).
+3. Keep both ports **Private** (the default): only your GitHub account can open them. Never make them public.
+
+Good to know: candidate data lives inside that codespace (not in the repository, and not on your PC). It is kept
+while the codespace exists and deleted with it; download Excel exports you want to keep. GitHub stops an idle
+codespace after a while and includes a monthly amount of free usage; if DevSource isn't running after a restart,
+run `python scripts/manage.py start --no-browser` in its terminal. The token Codespaces sets up for git is
+**not** used for searches; add your own in Settings if you want faster searches.
+
+## GitHub token (optional)
+DevSource works without a token (about 30 profiles per hour). For faster searches create a token at GitHub →
+Settings → Developer settings → Personal access tokens (fine-grained, *public repositories read-only* is enough; no
+extra permissions). Paste it in **DevSource → Settings → GitHub access** and press *Test connection*.
 The token is stored only in `.env` in this folder.
 
 ## Using it

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.config import APP_NAME, APP_VERSION, BASE_DIR, get_settings
+from app.config import APP_NAME, APP_VERSION, BASE_DIR, allowed_hosts, get_settings, public_url
 from app.logging_setup import configure_logging
 
 log = logging.getLogger("devsource")
@@ -70,12 +70,13 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(settings.port))
 
     allowed_origins = {
         f"http://127.0.0.1:{settings.port}",
         f"http://localhost:{settings.port}",
         "http://testserver",
+        public_url(settings.port),  # the forwarded https address inside GitHub Codespaces
     }
 
     @app.middleware("http")

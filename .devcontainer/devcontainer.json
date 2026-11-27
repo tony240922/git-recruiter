@@ -1,0 +1,22 @@
+{
+  // DevSource in GitHub Codespaces (or any dev container).
+  // The app and the database site start automatically; open them from the "Ports" tab.
+  // Keep the ports PRIVATE (the default): the database holds candidate data.
+  "name": "DevSource",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "hostRequirements": { "cpus": 2 },
+  "forwardPorts": [8765, 8766],
+  "portsAttributes": {
+    "8765": { "label": "DevSource", "onAutoForward": "openBrowser" },
+    "8766": { "label": "DevSource database", "onAutoForward": "notify" }
+  },
+  // Once, when the codespace is created: dependencies + the UI libraries (as setup.bat does on Windows)
+  "postCreateCommand": "python -m pip install --user -r requirements.txt && python scripts/fetch_assets.py",
+  // Every time the codespace starts: run DevSource in the background (database migrations run on start)
+  "postStartCommand": "python scripts/manage.py start --no-browser",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "charliermarsh.ruff"]
+    }
+  }
+}
