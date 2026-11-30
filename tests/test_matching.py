@@ -93,3 +93,17 @@ def test_activity_is_unknown_without_contribution_counts():
                       "languages": {"nodes": [{"name": "Python"}]}, "repositoryTopics": {"nodes": []}}]}
     assert q(user_node(2, contributionsCollection=None, topRepos=old)).criteria["activity"] == "unknown"
     assert q(user_node(2, contributionsCollection=None)).criteria["activity"] == "pass"  # a recent push still counts
+
+
+def test_match_score_ranks_strong_reachable_profiles_higher():
+    from app.integrations.github.parsing import parse_profile
+
+    weak = q(user_node(1, followers={"totalCount": 0}, websiteUrl=None, socialAccounts={"nodes": []},
+                       contributionsCollection={"totalCommitContributions": 1}))
+    strong = q(user_node(2, followers={"totalCount": 900}, isHireable=True,
+                         contributionsCollection={"totalCommitContributions": 400}))
+    assert 0 <= weak.evidence["score"] < strong.evidence["score"] <= 100
+    assert strong.evidence["score"] >= 60
+    # the score only ranks; it never rejects anyone
+    assert weak.outcome == QUALIFIED
+    assert parse_profile(user_node(2))  # sanity: the same nodes parse

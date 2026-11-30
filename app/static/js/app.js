@@ -225,17 +225,18 @@
       id: null,
       tab: "overview",
       source: null, // the workspace that opened the drawer (provides row ids + paging)
-      show(id, tab, source) {
+      show(id, tab, source, add) {
         this.id = id;
         if (tab) this.tab = tab;
         if (source) this.source = source;
         this.open = true;
-        this.load();
+        this.load(add);
         setTimeout(() => window.dispatchEvent(new Event("ds-layout")), 230);
       },
-      load() {
+      load(add) {
         if (!this.id || !window.htmx) return;
-        htmx.ajax("GET", `/partials/candidates/${this.id}/drawer?tab=${encodeURIComponent(this.tab)}`, { target: "#drawer-body", swap: "innerHTML" });
+        const extra = add ? `&add=${encodeURIComponent(add)}` : ""; // e.g. add=phone: open the add form ready to type
+        htmx.ajax("GET", `/partials/candidates/${this.id}/drawer?tab=${encodeURIComponent(this.tab)}${extra}`, { target: "#drawer-body", swap: "innerHTML" });
         if (this.source) this.source.highlight(this.id);
       },
       close() {

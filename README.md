@@ -40,23 +40,27 @@ The token is stored only in `.env` in this folder.
 1. **Candidate Finder** (home): pick a search mode, choose country/state/city, language, role, recent activity, keywords,
    company, max results → **Start Search**. Progress streams live; results appear in the table while the search runs.
    Pause / Resume / Cancel any time.
-   - **Direct search** — GitHub user search by location and language.
-   - **Network search** — enter 1–10 seed GitHub usernames (developers you already like). DevSource reads their public
-     followers and following lists, closest connections first, and checks every person on their own profile. Only people who
-     qualify are explored further. *Exploration depth* (1–3) and *connections per profile* keep it bounded.
-   - **Hybrid** — a direct search for half the target, then the networks of its first qualified results (plus any seeds), then
-     direct search again if needed.
-   - *Advanced filters → API request budget* stops a search after that many GitHub API calls.
+   - **Broad** — GitHub user search by location and language (and optionally a person's **Name**).
+   - **Deep** — a broad search, then the public followers and following of the best matches, closest connections first
+     (2 levels). Add **seeds** to start from people you choose: GitHub usernames (`gvanrossum`) or repositories
+     (`fastapi/fastapi` adds its top 20 contributors). Everyone is checked on their own profile; only people who qualify
+     are explored further.
+   - *More options*: role, keywords, company, minimum followers / repos, API request budget, only people with a public
+     email, available for hire, or **not already your candidates** (so every result is someone new).
+   - Results have a **Score** (0–100: activity, relevant repositories, stars, followers, contact options, open to work).
+     Click the Score column header to see the strongest people first.
 2. **Qualification**: every profile is checked against your criteria — each one passes, fails, or is *unknown* (the profile
    doesn't say, e.g. no location). Any fail → not stored. Only unknowns → **Needs review**: open the drawer and press
    *Mark qualified* or *Not qualified* (your decision is kept even if a later search sees the profile again).
    Use the *qualification* filter above the table to work through the review queue.
-3. Click **Professional email / Phone / Resume / LinkedIn / Complete** above the table to filter instantly.
-4. Click a row to open the **details drawer** (↑/↓ or Alt+↑/↓ to move between candidates, Esc to close).
+3. Click **Email / Phone / LinkedIn / Portfolio** above the table to filter instantly.
+4. **Phone numbers**: click **+ Add** in the Phone column to record a number the candidate gave you (phones are never
+   taken from GitHub).
+5. Click a row to open the **details drawer** (↑/↓ or Alt+↑/↓ to move between candidates, Esc to close).
    It shows why someone qualified and how the search found them. Add candidate-provided phone numbers or emails, upload
    resumes, set status, notes, tags, log contacts, mark do-not-contact.
-5. **Save** with the bookmark icon or organise into lists (Python Developers, AI Engineers, India Candidates...).
-6. Select rows → **Export** → CSV or Excel. Exports contain authorized contact data only.
+6. **Save** with the bookmark icon or organise into lists (Python Developers, AI Engineers, India Candidates...).
+7. Select rows → **Export** → CSV or Excel. Exports contain authorized contact data only.
 
 ## What data you can expect
 GitHub rarely provides phone numbers or resumes, and only some developers publish an email. DevSource **never guesses

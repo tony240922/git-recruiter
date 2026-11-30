@@ -39,6 +39,7 @@ SORTABLE = {
     "followers": Candidate.followers,
     "status": RecruitmentRecord.status,
     "qualification": Candidate.qualification_status,
+    "score": func.json_extract(Candidate.qualification, "$.evidence.score"),
     "updated_at": Candidate.updated_at,
     "created_at": Candidate.created_at,
 }
@@ -308,6 +309,25 @@ def upsert_profile(db: Session, p: ProfileData) -> int:
         db.refresh(cand, attribute_names=["contacts", "resumes"])
         sync_summary(cand)
     return candidate_id
+
+
+def contactable_phones(db: Session, github_ids: list[int]) -> dict[int, str]:
+    """Phone numbers you recorded for these GitHub accounts (candidates not marked do-not-contact)."""
+    if not github_ids:
+        return {}
+    rows = db.execute(
+        select(Candidate.github_id, Candidate.primary_phone)
+        .outerjoin(RecruitmentRecord, RecruitmentRecord.candidate_id == Candidate.id)
+        .where(Candidate.github_id.in_(github_ids), Candidate.primary_phone.is_not(None),
+               or_(RecruitmentRecord.do_not_contact.is_(None), RecruitmentRecord.do_not_contact.is_(False)))
+    ).all()  # fmt: skip
+    return dict(rows)
+
+
+def existing_github_ids(db: Session, github_ids: list[int]) -> set[int]:
+    if not github_ids:
+        return set()
+    return set(db.scalars(select(Candidate.github_id).where(Candidate.github_id.in_(github_ids))))
 
 
 def set_qualification(db: Session, candidate_id: int, qualification: dict) -> None:

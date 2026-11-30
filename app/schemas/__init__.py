@@ -23,6 +23,7 @@ class SearchStart(BaseModel):
     require_any_contact: bool = False
     ignore_cache: bool = False
     review_unknown: bool = True  # keep profiles with missing information for manual review
+    new_only: bool = False  # skip people who are already candidates
     request_budget: int = 1000
     # direct | network | hybrid
     mode: str = "direct"

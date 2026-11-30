@@ -88,3 +88,17 @@ def test_database_site_search_and_read_only(stored):
         xlsx = c.get("/download.xlsx", params={"outcome": "qualified"})
         assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
     assert not list((get_settings().data_dir / "tmp").glob("*.xlsx"))  # the temporary file is removed
+
+
+def test_database_site_shows_score_and_recorded_phone(stored):
+    from app.services import candidate_service as svc
+
+    with session_scope() as db:
+        cid = cand_repo.upsert_profile(db, parse_profile(user_node(904)))
+        svc.add_contact(db, cand_repo.get(db, cid), kind="phone", value="+1 512 555 0100", source="candidate_provided",
+                        verification="verified", permission="permitted")
+    with TestClient(create_viewer()) as c:
+        row = c.get("/api/profiles", params={"q": "dev904"}).json()["data"][0]
+        assert row["phone"] == "+1 512 555 0100" and isinstance(row["score"], int)
+        top = c.get("/api/profiles", params={"sort": "score", "dir": "desc", "size": 2}).json()["data"]
+        assert top[0]["score"] >= top[1]["score"]

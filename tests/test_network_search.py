@@ -119,7 +119,7 @@ def results(job_id):
 def test_seed_parsing_and_validation():
     assert parse_seeds("@dev501, https://github.com/Dev502  dev501") == ["dev501", "Dev502"]
     assert parse_seeds(["a-b", "c"]) == ["a-b", "c"]
-    with pytest.raises(SearchParamsError, match="valid GitHub username"):
+    with pytest.raises(SearchParamsError, match="not a GitHub username or repository"):
         parse_seeds("bad_name!")
     with pytest.raises(SearchParamsError, match="at most"):
         parse_seeds(",".join(f"u{i}" for i in range(11)))
@@ -236,3 +236,29 @@ async def test_hybrid_hands_over_to_the_network_at_half_the_target(github):
     assert sum(r.outcome == "qualified" for r in res.values()) == 6
     assert {n for n, r in res.items() if r.source == "direct"} == set(DIRECT_RESULTS)  # one page, then network
     assert github["search"] == 1
+
+
+def test_repository_seeds_are_accepted():
+    assert parse_seeds("fastapi/fastapi, https://github.com/pallets/flask.git, @gvanrossum") == [
+        "fastapi/fastapi", "pallets/flask", "gvanrossum"]
+    with pytest.raises(SearchParamsError):
+        parse_seeds("owner/re po!")
+
+
+async def test_repository_seed_uses_its_top_contributors(github, monkeypatch):
+    from app.integrations.github import client as gh_client_mod
+
+    real_request = gh_client_mod.GitHubClient.request_json
+
+    async def with_contributors(self, method, url, **kw):  # the mocked GitHub also serves one repository
+        if url == "/repos/acme/proj/contributors":
+            return [rest_user(501), rest_user(505), {"id": 9, "login": "ci-bot", "type": "Bot"}]
+        return await real_request(self, method, url, **kw)
+    monkeypatch.setattr(gh_client_mod.GitHubClient, "request_json", with_contributors)
+
+    job_id = await run_job({"mode": "network", "seeds": "acme/proj", "max_depth": 1})
+    res = results(job_id)
+    assert (res[501].source, res[501].via_login, res[501].relation) == ("seed", "acme/proj", "contrib")
+    # both contributors were explored (their followers / following), the bot was skipped
+    assert {n for n, _, _ in github["lists"]} == {501, 505}
+    assert {502, 504, 509} <= {n for n, r in res.items() if r.outcome == "qualified"}

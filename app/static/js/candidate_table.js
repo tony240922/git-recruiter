@@ -71,7 +71,23 @@
   }
 
   // Bump when the default columns change: older saved layouts are then ignored once.
-  const LAYOUT_VERSION = 2;
+  const LAYOUT_VERSION = 3;
+
+  // 0-100 match score: a small bar + number (higher = stronger, more reachable profile)
+  function scoreCell(cell) {
+    const v = cell.getValue();
+    if (v === null || v === undefined) return '<span class="na" title="Found before scores existed">–</span>';
+    const tone = v >= 60 ? "hi" : v >= 35 ? "mid" : "lo";
+    return `<span class="score score-${tone}" title="Match score ${v}/100: activity, relevant repos, stars, followers, contact options, open to work"><span class="score-bar"><span style="width:${Math.max(4, v)}%"></span></span>${v}</span>`;
+  }
+  window.dsScoreCell = scoreCell;
+
+  // Phone numbers are never taken from GitHub: show the candidate-provided one, or a one-click "Add"
+  function phoneCell(cell) {
+    const d = cell.getRow().getData();
+    if (cell.getValue()) return contactCell("phone", "phone", "Phone")(cell);
+    return d.do_not_contact ? NA : '<button class="add-btn" data-act="add-phone" title="Add a phone number the candidate gave you"><i data-lucide="plus"></i>Add</button>';
+  }
 
   function buildColumns(statuses) {
     const text = (c) => c.getValue() ? `<span class="cell-val" title="${esc(c.getValue())}">${esc(c.getValue())}</span>` : NA;
@@ -85,8 +101,10 @@
             ? `<img class="avatar" src="${esc(d.avatar_url)}&s=48" alt="" loading="lazy">` : '<span class="avatar"></span>';
           return `${avatar}<span class="cell-val fw-medium" title="@${esc(d.login)}">${esc(d.name)}</span>${d.is_saved ? '<i data-lucide="bookmark-check" class="i-xs text-primary ms-1"></i>' : ""}`;
         } },
+      { field: "score", title: "Score", width: 96, formatter: scoreCell, headerSortStartingDir: "desc" },
       { field: "qualification", title: "Qualification", width: 124, formatter: qualificationBadge },
       { field: "primary_email", title: "Email", width: 220, formatter: contactCell("email", "mail", "Email") },
+      { field: "primary_phone", title: "Phone", width: 150, formatter: phoneCell },
       { field: "linkedin_url", title: "LinkedIn", width: 96,
         formatter: (c) => ds.safeUrl(c.getValue())
           ? `<a class="pill-btn ok" href="${esc(c.getValue())}" target="_blank" rel="noopener noreferrer" title="${esc(c.getValue())}"><i data-lucide="linkedin"></i>Profile</a>` : NA },
@@ -107,7 +125,6 @@
         editor: "list", editorParams: { values: statuses } },
       { field: "_actions", title: "", width: 92, headerSort: false, formatter: actionsCell, cssClass: "col-actions" },
       // available from the column chooser
-      { field: "primary_phone", title: "Phone", width: 150, visible: false, formatter: contactCell("phone", "phone", "Phone") },
       { field: "has_resume", title: "Resume", width: 90, visible: false, hozAlign: "left",
         formatter: (c) => c.getValue()
           ? '<button class="pill-btn ok" data-act="resume" title="View resume"><i data-lucide="file-text"></i>View</button>' : NA },
@@ -310,6 +327,7 @@
           case "linkedin": return open(d.linkedin_url);
           case "website": return open(d.website_url);
           case "portfolio": return Alpine.store("drawer").show(d.id, "overview", this);
+          case "add-phone": return Alpine.store("drawer").show(d.id, "contact", this, "phone");
           case "copy-email": return ds.copy(d.primary_email, "Email");
           case "copy-phone": return ds.copy(d.primary_phone, "Phone");
           case "resume": return window.open(`/api/candidates/${d.id}/resume`, "_blank", "noopener");

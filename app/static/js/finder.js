@@ -5,7 +5,7 @@
   const DEFAULTS = {
     mode: "direct", country: "US", region: "", language: "Python", role: "All", activity_days: 90, keywords: "",
     company: "", max_results: 200, min_followers: 0, min_repos: 0, request_budget: 1000,
-    hireable_only: false, require_email: false, seeds: "", name: "",
+    hireable_only: false, require_email: false, new_only: false, seeds: "", name: "",
   };
   // Fixed settings sent with every search (not in the form); Deep = "hybrid" in the engine
   const FIXED = {
@@ -16,7 +16,7 @@
     direct: "Broad: searches GitHub by location and language.",
     hybrid: "Deep: a broad search, then the followers and following of the best matches and your seeds (2 levels).",
   };
-  const FRESH_JOB = { processed: 0, matched: 0, review: 0, rejected: 0, duplicates: 0, discovered: 0, errors: 0,
+  const FRESH_JOB = { processed: 0, matched: 0, review: 0, rejected: 0, duplicates: 0, known: 0, discovered: 0, errors: 0,
     cache_hits: 0, api_requests: 0, elapsed: 0, message: "", last_error: null, phase: null, seeds: 0, frontier: 0, depth: 0 };
 
   const formParams = (saved) => {

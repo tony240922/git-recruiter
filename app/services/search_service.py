@@ -75,6 +75,8 @@ PHASES: dict[str, list[tuple[str, float]]] = {
     "hybrid": [("direct", HYBRID_DIRECT_SHARE), ("network", 1.0), ("direct", 1.0)],
 }
 RELATIONS = ("followers", "following")
+REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+REPO_SEED_CONTRIBUTORS = 20  # a repository seed adds its top contributors (by commits) as seeds
 _SEED_PREFIX_RE = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/", re.IGNORECASE)
 
 
@@ -136,6 +138,7 @@ class Progress:
     review: int = 0  # information missing: left for manual review
     rejected: int = 0
     duplicates: int = 0
+    known: int = 0  # already candidates, skipped because of "only new people"
     errors: int = 0
     cache_hits: int = 0
     api_requests: int = 0
@@ -171,16 +174,19 @@ def parse_seeds(value) -> list[str]:
     seeds: list[str] = []
     seen: set[str] = set()
     for item in re.split(r"[\s,;]+", text):
-        login = _SEED_PREFIX_RE.sub("", item.strip()).strip("/").lstrip("@")
-        if not login:
+        seed = _SEED_PREFIX_RE.sub("", item.strip()).strip("/").lstrip("@")
+        seed = re.sub(r"\.git$", "", seed)
+        if not seed:
             continue
-        if not LOGIN_RE.fullmatch(login):
-            raise SearchParamsError(f"'{item[:60]}' is not a valid GitHub username.")
-        if login.lower() not in seen:
-            seen.add(login.lower())
-            seeds.append(login)
+        owner, _, repo = seed.partition("/")
+        valid = LOGIN_RE.fullmatch(owner) and (not repo or REPO_NAME_RE.fullmatch(repo))
+        if not valid:
+            raise SearchParamsError(f"'{item[:60]}' is not a GitHub username or repository (owner/name).")
+        if seed.lower() not in seen:
+            seen.add(seed.lower())
+            seeds.append(seed)
     if len(seeds) > MAX_SEEDS:
-        raise SearchParamsError(f"Use at most {MAX_SEEDS} seed usernames.")
+        raise SearchParamsError(f"Use at most {MAX_SEEDS} seeds.")
     return seeds
 
 
@@ -222,6 +228,7 @@ def normalize_params(p: dict) -> dict:
         "require_any_contact": bool(p.get("require_any_contact")),
         "ignore_cache": bool(p.get("ignore_cache")),
         "review_unknown": bool(p.get("review_unknown", True)),
+        "new_only": bool(p.get("new_only")),  # skip people who are already candidates
         "request_budget": num("request_budget", 1000, 20, 20000),
         # network / hybrid
         "seeds": seeds,
@@ -595,24 +602,33 @@ class SearchJobManager:
         self.progress.frontier = 0
 
     async def _seed(self, run: _Run) -> None:
-        """Resolve the seed usernames (they are candidates too, qualified like anyone else)."""
+        """Resolve the seeds: usernames, and repositories (owner/name) whose top contributors become seeds.
+        Seeds are candidates too, qualified like anyone else."""
         found: list[Found] = []
-        for login in run.params.get("seeds") or []:
+        for seed in run.params.get("seeds") or []:
             await self._gate()
-            self.progress.message = f"Looking up seed @{login}"
+            is_repo = "/" in seed
+            self.progress.message = f"Reading {seed}'s top contributors" if is_repo else f"Looking up seed @{seed}"
             try:
-                user = await run.gh.get_user(login)
+                if is_repo:
+                    owner, repo = seed.split("/", 1)
+                    users = await run.gh.repo_contributors(owner, repo, REPO_SEED_CONTRIBUTORS)
+                else:
+                    user = await run.gh.get_user(seed)
+                    users = [user] if user else []
             except (GitHubAuthError, GitHubCancelled):
                 raise
             except GitHubError as exc:
-                self._record_error(f"Seed @{login}: {exc}")
+                self._record_error(f"Seed {seed}: {exc}")
                 continue
             finally:
                 self._sync(run.gh)
-            if user is None:
-                self._record_error(f"Seed @{login} was not found on GitHub (or is not a personal account)")
+            if not users:
+                self._record_error(f"Seed {seed} has no public contributors (or was not found)" if is_repo else
+                                   f"Seed @{seed} was not found on GitHub (or is not a personal account)")  # fmt: skip
                 continue
-            found.append(Found(user["id"], user["node_id"], user["login"], 0, "seed"))
+            found += [Found(u["id"], u["node_id"], u["login"], 0, "seed", seed if is_repo else None,
+                            "contrib" if is_repo else None) for u in users]  # fmt: skip
         self.progress.discovered += len(found)
         await self._discover(run, found)
         ids = [f.github_id for f in found]
@@ -713,6 +729,7 @@ class SearchJobManager:
         self.progress.matched += counts["qualified"]
         self.progress.review += counts["review"]
         self.progress.rejected += counts["rejected"]
+        self.progress.known += counts["known"]
         archived = await asyncio.to_thread(archive_if_over_limit)
         if archived:
             self.progress.message = f"Saved {archived['rows']} profiles to Excel and cleared the profile store"
@@ -793,9 +810,12 @@ class SearchJobManager:
     def _persist(self, fetched_nodes: list[dict], evaluated: list, run: _Run, nodes: dict[int, dict]) -> dict:
         """Save every fetched profile; store qualified (up to the maximum) and review candidates; record statuses."""
         job_id, p = self.progress.job_id, self.progress
-        counts = {"qualified": 0, "review": 0, "rejected": 0}
+        counts = {"qualified": 0, "review": 0, "rejected": 0, "known": 0}
         statuses: dict[int, str] = {}
         with session_scope() as db:
+            # "only new people": candidates you already have are saved and explored, but not counted as results
+            known = cand_repo.existing_github_ids(db, [f.github_id for f, _, q in evaluated if q]) \
+                if run.params.get("new_only") else set()  # fmt: skip
             if run.cache_days > 0:
                 now = utcnow()
                 for node in fetched_nodes:
@@ -818,6 +838,9 @@ class SearchJobManager:
                 statuses[f.github_id] = q.outcome
                 profile_repo.upsert(db, prof, nodes.get(f.github_id), outcome=q.outcome, qualification=q.to_dict(),
                                     source=f.source, via_login=f.via_login, job_id=job_id)  # fmt: skip
+                if f.github_id in known and q.outcome in (QUALIFIED, REVIEW):
+                    counts["known"] += 1
+                    continue
                 if q.outcome == QUALIFIED:
                     if counts["qualified"] < room and self._store(db, f, prof, q):
                         counts["qualified"] += 1

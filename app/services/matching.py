@@ -12,6 +12,7 @@ assumed from a developer's connections. Outcome:
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -129,6 +130,23 @@ def _relevant_repos(p: ProfileData, language: str | None) -> int:
     )  # fmt: skip
 
 
+def match_score(p: ProfileData, relevant_repos: int, recently_active: bool) -> int:
+    """0-100: how strong and how reachable a profile looks. Used to rank results, never to reject anyone.
+
+    activity 30 · relevant repositories 20 · impact (stars 15, followers 10) · reachability 20 · open to work 5
+    """
+    if p.contributions_known:
+        activity = 30 * min(p.recent_contributions, 300) / 300
+    else:  # no contribution counts without a token: a recent push is all we know
+        activity = 20 if recently_active else 0
+    work = 20 * min(relevant_repos, 5) / 5
+    stars = sum(r.stars for r in p.repositories)
+    impact = 15 * min(math.log10(1 + stars) / 3, 1) + 10 * min(math.log10(1 + p.followers) / 3, 1)
+    kinds = {ct.kind for ct in p.contacts}
+    reach = 10 * ("email" in kinds) + 5 * ("linkedin" in kinds) + 5 * bool(p.portfolio_url)
+    return round(activity + work + impact + reach + (5 if p.is_hireable else 0))
+
+
 def qualify(p: ProfileData, c: Criteria, now: datetime | None = None) -> Qualification:
     now = now or datetime.now(UTC).replace(tzinfo=None)  # naive UTC throughout
     v: dict[str, str] = {}
@@ -180,8 +198,12 @@ def qualify(p: ProfileData, c: Criteria, now: datetime | None = None) -> Qualifi
     if c.require_any_contact:
         v["contact"] = PASS if kinds & {"email", "linkedin", "website", "resume_link"} else FAIL
 
+    relevant = _relevant_repos(p, c.language)
+    window = now - timedelta(days=c.activity_days or 90)
+    recently_active = p.recent_contributions > 0 or (p.last_active_at is not None and p.last_active_at >= window)
     evidence = {
-        "relevant_repos": _relevant_repos(p, c.language),
+        "score": match_score(p, relevant, recently_active),
+        "relevant_repos": relevant,
         "recent_contributions": p.recent_contributions,
         "last_active_at": p.last_active_at.isoformat() if p.last_active_at else None,
         "account_years": round(account_years, 1) if account_years is not None else None,

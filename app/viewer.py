@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.config import APP_NAME, allowed_hosts, get_settings
 from app.database import session_scope
 from app.models import Profile, utcnow
+from app.repositories import candidates as cand_repo
 from app.repositories import preferences as prefs_repo
 from app.repositories import profiles as repo
 from app.repositories.profiles import ProfileFilter
@@ -40,10 +41,11 @@ def _labels(p: Profile, verdict: str) -> list[str]:
     return [CRITERION_LABELS.get(k, k) for k, v in criteria.items() if v == verdict]
 
 
-def to_row(p: Profile) -> dict:
+def to_row(p: Profile, phone: str | None = None) -> dict:
     return {
         "id": p.id, "login": p.login, "name": p.name or p.login, "avatar_url": p.avatar_url, "html_url": p.html_url,
-        "location": p.location, "company": p.company, "email": p.email, "linkedin_url": p.linkedin_url,
+        "location": p.location, "company": p.company, "email": p.email, "phone": phone,
+        "score": ((p.qualification or {}).get("evidence") or {}).get("score"), "linkedin_url": p.linkedin_url,
         "portfolio_url": p.portfolio_url, "languages": (p.languages or [])[:4], "skills": (p.skills or [])[:5],
         "followers": p.followers, "public_repos": p.public_repos, "recent_contributions": p.recent_contributions,
         "last_active_at": p.last_active_at.isoformat() if p.last_active_at else None,
@@ -63,10 +65,10 @@ def _repos(raw: dict, key: str) -> list[dict]:
     return out
 
 
-def to_detail(p: Profile) -> dict:
+def to_detail(p: Profile, phone: str | None = None) -> dict:
     raw = p.raw or {}
     return {
-        **to_row(p), "bio": p.bio, "website_url": p.website_url, "twitter_username": p.twitter_username,
+        **to_row(p, phone), "bio": p.bio, "website_url": p.website_url, "twitter_username": p.twitter_username,
         "is_hireable": p.is_hireable, "region": p.region, "country_code": p.country_code,
         "languages": p.languages or [], "skills": p.skills or [],
         "criteria": [{"label": CRITERION_LABELS.get(k, k), "verdict": v}
@@ -119,7 +121,8 @@ def create_viewer() -> FastAPI:
         with session_scope() as db:
             rows, total = repo.search(db, ProfileFilter.from_mapping(qp), page, size, qp.get("sort"),
                                       qp.get("dir") == "desc")  # fmt: skip
-            data = [to_row(p) for p in rows]
+            phones = cand_repo.contactable_phones(db, [p.github_id for p in rows])  # phones you recorded
+            data = [to_row(p, phones.get(p.github_id)) for p in rows]
         return {"last_page": max(1, -(-total // max(1, min(size, 500)))), "last_row": total, "data": data}
 
     @viewer.get("/api/profiles/{profile_id}")
@@ -128,7 +131,7 @@ def create_viewer() -> FastAPI:
             p = repo.get(db, profile_id)
             if p is None:
                 raise HTTPException(404, "Profile not found (it may have been archived)")
-            return to_detail(p)
+            return to_detail(p, cand_repo.contactable_phones(db, [p.github_id]).get(p.github_id))
 
     @viewer.get("/download.xlsx")
     def download(request: Request):

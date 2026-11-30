@@ -1,5 +1,22 @@
 # PROGRESS.md
 
+## 2026-11-30 — Phone numbers, match score, repository seeds, only new people
+
+- **Phone** is a first-class item, within the contact policy (never taken from GitHub): a visible Phone column with
+  "+ Add" on every row (opens the drawer's add form ready for a candidate-provided phone), a Phone line on the drawer
+  Overview, the Phone filter always shown, and phones you recorded shown on the database site (never for
+  do-not-contact candidates).
+- **Match score 0–100** (`matching.match_score`, stored in the qualification evidence): activity 30, relevant repos 20,
+  stars 15, followers 10, reachability 20 (email 10, LinkedIn 5, portfolio 5), open to work 5. Ranks only, never
+  rejects. Sortable "Score" column in the table and on the database site. Back-filled for 306 candidates and 701 stored
+  profiles from data already saved.
+- **Repository seeds** for Deep search: `owner/repo` (or its GitHub URL) adds the repository's top 20 contributors
+  (bots skipped) as seeds; provenance "contributor to owner/repo". Empty repos (204) are not retried.
+- **Only new people** option: candidates you already have are saved and explored but not counted, so the target
+  counts new people only; the progress details show "already known".
+- Tests: 100 pass. Live: table / drawer phone flow and score sorting checked. The contributors call was not run live:
+  this PC's public GitHub allowance (60/hour) was used up, which also means searches need a new token to be fast.
+
 ## 2026-11-30 — Rejected token no longer stops searches; search by name
 
 - Searches #20–#22 failed at once with "GitHub rejected the token (401)": the token saved in `.env` was deleted or

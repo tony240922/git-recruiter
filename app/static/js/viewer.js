@@ -44,7 +44,12 @@
           const tip = [d.failed.length ? "Does not meet: " + d.failed.join(", ") : "", d.unknown.length ? "Unknown: " + d.unknown.join(", ") : ""].filter(Boolean).join(" · ");
           return `<span class="q-badge q-${v}" title="${esc(tip || "All criteria met")}">${LABELS[v]}</span>`;
         } },
+      { field: "score", title: "Score", width: 70, hozAlign: "right", headerSortStartingDir: "desc",
+        formatter: (c) => c.getValue() === null || c.getValue() === undefined ? '<span class="na">–</span>'
+          : `<b title="Match score ${c.getValue()}/100">${c.getValue()}</b>` },
       { field: "email", title: "Email", width: 210, headerSort: false, formatter: text },
+      { field: "phone", title: "Phone", width: 140, headerSort: false, formatter: (c) => c.getValue()
+          ? `<span class="cell-val" title="Recorded by you (candidate-provided or authorized source)">${esc(c.getValue())}</span>` : NA },
       { field: "linkedin_url", title: "LinkedIn", width: 92, headerSort: false, formatter: (c) => safe(c.getValue())
           ? `<a class="pill-btn ok" href="${esc(c.getValue())}" target="_blank" rel="noopener noreferrer"><i data-lucide="linkedin"></i>Profile</a>` : NA },
       { field: "portfolio_url", title: "Portfolio", width: 160, headerSort: false, formatter: (c) => safe(c.getValue())
@@ -123,7 +128,7 @@
           this.detail = await r.json();
         } catch (e) { toast(e.message || "Could not load the profile"); }
       },
-      copy(value) { navigator.clipboard.writeText(value).then(() => toast("Email copied")); },
+      copy(value) { navigator.clipboard.writeText(value).then(() => toast("Copied")); },
     };
   };
 })();

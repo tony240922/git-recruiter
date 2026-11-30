@@ -242,6 +242,19 @@ svg.lucide.i-xs { width: 12px; height: 12px; }
 }
 .pill-btn.ok { border-color: rgba(22, 163, 74, 0.3); background: var(--ds-ok-bg); color: var(--ds-ok); }
 .pill-btn svg.lucide { width: 12px; height: 12px; }
+.score { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.74rem; }
+.score-bar { width: 42px; height: 5px; border-radius: 999px; background: var(--bs-tertiary-bg); overflow: hidden; }
+.score-bar > span { display: block; height: 100%; border-radius: 999px; }
+.score-hi .score-bar > span { background: var(--ds-ok); }
+.score-mid .score-bar > span { background: #f59e0b; }
+.score-lo .score-bar > span { background: var(--ds-na); }
+.add-btn {
+  display: inline-flex; align-items: center; gap: 3px; border: 1px dashed var(--ds-border); background: transparent;
+  color: var(--bs-secondary-color); border-radius: 999px; font-size: 0.7rem; padding: 0 8px; line-height: 18px;
+}
+.add-btn svg.lucide { width: 11px; height: 11px; }
+.add-btn:hover { color: var(--ds-accent); border-color: var(--ds-accent); border-style: solid; }
+.drawer-form-focus { border: 1px solid var(--ds-accent); border-radius: var(--ds-radius); padding: 10px; background: var(--ds-accent-soft); }
 .proj-count {
   border: 1px solid var(--ds-border); background: var(--ds-panel); color: var(--bs-secondary-color); border-radius: 999px;
   font-size: 0.68rem; padding: 0 7px; line-height: 18px; flex-shrink: 0;

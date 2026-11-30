@@ -82,6 +82,8 @@
         {% if found %} ·
           {% if found.source == 'network' and found.via_login %}found via
             <a href="https://github.com/{{ found.via_login }}" target="_blank" rel="noopener noreferrer">@{{ found.via_login }}</a>'s {{ 'followers' if found.relation == 'follower' else 'following' }}
+          {% elif found.source == 'seed' and found.relation == 'contrib' %}contributor to
+            <a href="https://github.com/{{ found.via_login }}" target="_blank" rel="noopener noreferrer">{{ found.via_login }}</a>
           {% elif found.source == 'seed' %}your seed
           {% else %}<a href="/?job={{ found.job_id }}">search #{{ found.job_id }}</a>{% endif %}
         {% endif %}
@@ -121,6 +123,11 @@
       <dt>Name</dt><dd>{{ c.name or na() }}</dd>
       <dt>Location</dt><dd>{{ c.location or na() }}{% if c.region or c.country_code %} <span class="text-body-secondary small">({{ [c.region, c.country_code]|select|join(', ') }})</span>{% endif %}</dd>
       <dt>Company</dt><dd>{{ c.company or na() }}</dd>
+      <dt>Phone</dt>
+      <dd>{% if c.primary_phone and not c.do_not_contact %}{{ c.primary_phone }}
+          <button class="icon-btn" data-copy="{{ c.primary_phone }}" data-copy-label="Phone" title="Copy phone"><i data-lucide="copy"></i></button>
+        {% elif c.do_not_contact %}{{ na() }}
+        {% else %}<button class="link-btn" hx-get="{{ base }}/drawer?tab=contact&add=phone" {{ hx|safe }}><i data-lucide="plus" class="i-sm"></i> Add phone</button>{% endif %}</dd>
       <dt>Biography</dt><dd class="bio">{{ c.bio or na() }}</dd>
       <dt>Links</dt>
       <dd class="d-flex flex-wrap gap-1">
@@ -197,20 +204,23 @@
     <p class="small text-body-secondary">No contact information is available. GitHub only exposes what the developer chose to publish.</p>
     {% endif %}
 
-    <form class="drawer-form" hx-post="{{ base }}/contacts" {{ hx|safe }}>
-      <div class="small fw-semibold mb-1">Add contact information</div>
+    <form class="drawer-form {{ 'drawer-form-focus' if add_kind else '' }}" hx-post="{{ base }}/contacts" {{ hx|safe }}>
+      <div class="small fw-semibold mb-1">{{ 'Add a phone number' if add_kind == 'phone' else 'Add contact information' }}</div>
+      {% if add_kind == 'phone' %}<div class="dmeta mb-1">Phone numbers are never taken from GitHub. Add one the candidate gave you, or one from a source you are allowed to use.</div>{% endif %}
       <div class="row g-1">
         <div class="col-3">
           <select name="kind" class="form-select form-select-sm">
-            <option value="email">Email</option><option value="phone">Phone</option><option value="linkedin">LinkedIn</option>
-            <option value="website">Website</option><option value="resume_link">Resume link</option><option value="other">Other</option>
+            {% for value, label in [('email', 'Email'), ('phone', 'Phone'), ('linkedin', 'LinkedIn'), ('website', 'Website'), ('resume_link', 'Resume link'), ('other', 'Other')] %}
+            <option value="{{ value }}" {% if value == add_kind %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
           </select>
         </div>
-        <div class="col-9"><input name="value" class="form-control form-control-sm" placeholder="Value" required></div>
+        <div class="col-9"><input name="value" class="form-control form-control-sm" required {% if add_kind %}autofocus{% endif %}
+          placeholder="{{ '+1 512 555 0100' if add_kind == 'phone' else 'Value' }}" {% if add_kind == 'phone' %}type="tel" inputmode="tel"{% endif %}></div>
         <div class="col-4">
           <select name="source" class="form-select form-select-sm" title="Where this came from">
-            <option value="candidate_provided">Candidate-provided</option>
-            <option value="manual" selected>Manual entry</option>
+            <option value="candidate_provided" {% if add_kind == 'phone' %}selected{% endif %}>Candidate-provided</option>
+            <option value="manual" {% if add_kind != 'phone' %}selected{% endif %}>Manual entry</option>
             <option value="provider">Authorized provider</option>
           </select>
         </div>

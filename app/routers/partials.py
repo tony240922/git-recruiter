@@ -25,7 +25,8 @@ router = APIRouter(prefix="/partials", include_in_schema=False)
 
 
 def _drawer(request: Request, db: Session, candidate_id: int, tab: str = "overview",
-            error: str | None = None, notice: str | None = None, changed: bool = False) -> HTMLResponse:  # fmt: skip
+            error: str | None = None, notice: str | None = None, changed: bool = False,
+            add: str = "") -> HTMLResponse:  # fmt: skip
     c = repo.get(db, candidate_id)
     if c is None:
         return HTMLResponse('<div class="p-4 text-muted">Candidate not found (it may have been deleted).</div>')
@@ -33,6 +34,7 @@ def _drawer(request: Request, db: Session, candidate_id: int, tab: str = "overvi
         "request": request,
         "c": c,
         "tab": tab,
+        "add_kind": add if add in svc.CONTACT_KINDS else "",  # open the add-contact form ready for this kind
         "error": error,
         "notice": notice,
         "lists": lists_repo.all_lists(db),
@@ -56,8 +58,8 @@ def _cand(db: Session, candidate_id: int):
 
 
 @router.get("/candidates/{candidate_id}/drawer", response_class=HTMLResponse)
-def drawer(request: Request, candidate_id: int, tab: str = "overview", db: Session = Depends(get_db)):
-    return _drawer(request, db, candidate_id, tab)
+def drawer(request: Request, candidate_id: int, tab: str = "overview", add: str = "", db: Session = Depends(get_db)):
+    return _drawer(request, db, candidate_id, tab, add=add)
 
 
 def _action(request, db, candidate_id, tab, fn, notice="Saved"):

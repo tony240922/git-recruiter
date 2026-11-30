@@ -17,8 +17,9 @@
         <input class="form-control" x-model="p.name" placeholder="e.g. Jack Doan" title="Only people whose GitHub profile name contains this">
       </label>
       <label class="field field-seeds" x-show="p.mode === 'hybrid'" x-cloak>
-        <span>Seed GitHub usernames <em>optional</em></span>
-        <input class="form-control" x-model="p.seeds" placeholder="e.g. octocat, gvanrossum" title="Deep search also explores who these GitHub accounts follow and are followed by (usernames, not names; up to 10)">
+        <span>Seeds: GitHub usernames or repos <em>optional</em></span>
+        <input class="form-control" x-model="p.seeds" placeholder="e.g. gvanrossum, fastapi/fastapi" title="Deep search also explores these accounts' followers and following. A repository (owner/name) adds its top 20 contributors as seeds. Usernames, not people's names; up to 10.">
+
       </label>
       <label class="field field-location">
         <span>Location</span>
@@ -88,6 +89,7 @@
         <legend>Only people who</legend>
         <label class="form-check"><input class="form-check-input" type="checkbox" x-model="p.require_email"> have a public email</label>
         <label class="form-check"><input class="form-check-input" type="checkbox" x-model="p.hireable_only"> are available for hire</label>
+        <label class="form-check" title="Skip people who are already in your candidates, so every result is someone new"><input class="form-check-input" type="checkbox" x-model="p.new_only"> are not already my candidates</label>
         <button type="button" class="link-btn mt-2" @click="resetDefaults()"><i data-lucide="rotate-ccw" class="i-sm"></i> Reset to defaults</button>
       </fieldset>
     </div>
@@ -123,6 +125,7 @@
       <span><b x-text="job.processed"></b> checked</span>
       <span><b x-text="job.discovered"></b> found</span>
       <span title="Already seen in this search: skipped"><b x-text="job.duplicates || 0"></b> duplicates</span>
+      <span x-show="job.known" title="Already your candidates: not counted (only new people)"><b x-text="job.known"></b> already known</span>
       <span :class="{ 'text-danger': job.errors }"><b x-text="job.errors"></b> errors</span>
       <span><b x-text="job.cache_hits"></b> from cache</span>
       <span><b x-text="job.api_requests"></b><span x-show="job.request_budget" x-text="' / ' + job.request_budget"></span> API calls</span>

@@ -191,3 +191,16 @@ async def test_fetch_profile_rest_without_token():
         assert node["databaseId"] == 1004 and node["_source"] == "rest" and node["topRepos"]["nodes"][0]["name"] == "api4"
         assert await gh.fetch_profile_rest("nobody") is None
         assert gh.request_count == 3
+
+
+async def test_repo_contributors_skips_bots_and_handles_empty_repos():
+    def handler(req):
+        if req.url.path == "/repos/acme/empty/contributors":
+            return httpx.Response(204)
+        assert req.url.path == "/repos/acme/proj/contributors"
+        return httpx.Response(200, json=[{"id": 1, "node_id": "A", "login": "ann", "type": "User"},
+                                         {"id": 2, "node_id": "B", "login": "dependabot[bot]", "type": "Bot"}])
+    async with client_with(handler) as gh:
+        assert await gh.repo_contributors("acme", "proj") == [{"id": 1, "node_id": "A", "login": "ann"}]
+        assert await gh.repo_contributors("acme", "empty") == []  # 204 No Content, not retried
+        assert await gh.repo_contributors("acme", "bad name") == []

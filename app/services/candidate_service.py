@@ -78,6 +78,7 @@ def qualification_summary(c: Candidate) -> dict:
     criteria = q.get("criteria") or {}
     return {
         "qualification": c.qualification_status,
+        "score": (q.get("evidence") or {}).get("score"),
         "qualification_manual": bool(q.get("manual")),
         "qualification_unknown": [CRITERION_LABELS.get(k, k) for k, v in criteria.items() if v == "unknown"],
         "qualification_failed": [CRITERION_LABELS.get(k, k) for k, v in criteria.items() if v == "fail"],

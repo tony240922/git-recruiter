@@ -239,6 +239,8 @@ class GitHubClient:
             if resp.status_code >= 400:
                 raise GitHubError(f"GitHub returned {resp.status_code}: {self._message(resp)}")
 
+            if resp.status_code == 204:  # No Content (e.g. contributors of an empty repository)
+                return expect()
             data = self._json_body(resp, expect)
             if data is None:
                 # e.g. an empty or HTML body from GitHub's front end after a query timed out
@@ -356,6 +358,22 @@ class GitHubClient:
         if data.get("type", "User") != "User" or data.get("id") is None:
             return None
         return {"id": int(data["id"]), "node_id": data.get("node_id"), "login": data.get("login")}
+
+    async def repo_contributors(self, owner: str, repo: str, limit: int = 20) -> list[dict]:
+        """A repository's top contributors (most commits first); bots and anonymous authors are left out."""
+        if not LOGIN_RE.fullmatch(owner or "") or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repo or ""):
+            return []
+        try:
+            data = await self.request_json(
+                "GET", f"/repos/{owner}/{repo}/contributors", expect=list, params={"per_page": min(100, limit)}
+            )
+        except GitHubNotFound:
+            return []
+        return [
+            {"id": int(u["id"]), "node_id": u.get("node_id"), "login": u.get("login")}
+            for u in data
+            if isinstance(u, dict) and u.get("id") is not None and u.get("type", "User") == "User"
+        ][:limit]
 
     async def user_connections(self, login: str, relation: str, page: int = 1, per_page: int = 100) -> list[dict]:
         """One page of a user's public followers (relation="followers") or following list."""

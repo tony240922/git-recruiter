@@ -196,3 +196,12 @@ async def test_a_rejected_token_does_not_stop_the_search(mocked_github, monkeypa
         assert job.matched == TOTAL - len(range(0, TOTAL, 3))
         assert "rejected the saved token" in job.error_log[0]["message"]
     assert not mgr.progress.authenticated and mocked_github["graphql"] == 0
+
+
+async def test_only_new_people_skips_existing_candidates(mocked_github):
+    await run_job({"country": "US", "region": "Texas", "ignore_cache": True})  # everyone is a candidate now
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True, "new_only": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed" and job.matched == 0
+    assert mgr.progress.known == TOTAL - len(range(0, TOTAL, 3))

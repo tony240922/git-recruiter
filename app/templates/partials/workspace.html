@@ -17,7 +17,7 @@
         ('has_linkedin', 'linkedin', 'LinkedIn', 'linkedin', True),
         ('has_portfolio', 'globe', 'Portfolio', 'portfolio', True),
         ('has_resume', 'file-text', 'Resume', 'resume', False),
-        ('has_phone', 'phone', 'Phone', 'phone', False),
+        ('has_phone', 'phone', 'Phone', 'phone', True),
       ] %}
       <button type="button" class="fchip" :class="{ active: flags.{{ key }} }" @click="toggleFlag('{{ key }}')"
               {% if not always %}x-show="stats.{{ stat }} || flags.{{ key }}"{% endif %} title="Only candidates with {{ label|lower }}">

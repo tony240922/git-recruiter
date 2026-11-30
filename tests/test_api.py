@@ -194,7 +194,7 @@ def test_search_start_validates_network_parameters(client):
     r = client.post("/api/search/start", json={"mode": "network", "seeds": ""}, headers=H)
     assert r.status_code == 422 and "seed" in r.json()["detail"].lower()
     r = client.post("/api/search/start", json={"mode": "network", "seeds": "bad name!"}, headers=H)
-    assert r.status_code == 422 and "valid GitHub username" in r.json()["detail"]
+    assert r.status_code == 422 and "not a GitHub username or repository" in r.json()["detail"]
 
 
 def test_manual_review_and_qualification_filter(client):

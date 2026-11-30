@@ -78,6 +78,8 @@
             <template x-if="safe(detail.linkedin_url)"><a class="pill-btn ok" :href="detail.linkedin_url" target="_blank" rel="noopener noreferrer"><i data-lucide="linkedin"></i>LinkedIn</a></template>
             <template x-if="safe(detail.portfolio_url)"><a class="pill-btn ok" :href="detail.portfolio_url" target="_blank" rel="noopener noreferrer"><i data-lucide="globe"></i><span x-text="host(detail.portfolio_url)"></span></a></template>
             <template x-if="detail.email"><button class="pill-btn" @click="copy(detail.email)"><i data-lucide="copy"></i><span x-text="detail.email"></span></button></template>
+            <template x-if="detail.phone"><button class="pill-btn" @click="copy(detail.phone)"><i data-lucide="phone"></i><span x-text="detail.phone"></span></button></template>
+            <template x-if="detail.score !== null && detail.score !== undefined"><span class="pill-btn" title="Match score out of 100" x-text="'Score ' + detail.score"></span></template>
           </div>
           <dl class="kv">
             <dt>Company</dt><dd x-text="detail.company || 'Not available'"></dd>
@@ -85,7 +87,7 @@
             <dt>Languages</dt><dd><template x-for="l in detail.languages" :key="l"><span class="chip" x-text="l"></span></template></dd>
             <dt>Skills</dt><dd><template x-for="s in detail.skills" :key="s"><span class="chip" x-text="s"></span></template></dd>
             <dt>GitHub</dt><dd x-text="detail.followers + ' followers · ' + detail.public_repos + ' repos · ' + detail.recent_contributions + ' recent contributions'"></dd>
-            <dt>Found</dt><dd x-text="(detail.via_login ? 'via @' + detail.via_login : ({ seed: 'seed', direct: 'Broad search', network: 'Deep search' }[detail.source] || 'an earlier search')) + ' · last seen ' + (detail.last_seen_at || '').slice(0, 10)"></dd>
+            <dt>Found</dt><dd x-text="(detail.via_login ? (detail.via_login.includes('/') ? 'contributor to ' + detail.via_login : 'via @' + detail.via_login) : ({ seed: 'seed', direct: 'Broad search', network: 'Deep search' }[detail.source] || 'an earlier search')) + ' · last seen ' + (detail.last_seen_at || '').slice(0, 10)"></dd>
           </dl>
           <template x-if="(detail.pinned.length ? detail.pinned : detail.repos).length">
             <div>

@@ -27,6 +27,7 @@ SORTABLE = {
     "recent_contributions": Profile.recent_contributions,
     "last_active_at": Profile.last_active_at,
     "outcome": Profile.outcome,
+    "score": func.json_extract(Profile.qualification, "$.evidence.score"),
     "last_seen_at": Profile.last_seen_at,
 }
 
