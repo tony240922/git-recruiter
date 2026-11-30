@@ -30,6 +30,10 @@ def github_handler(counter):
     def handler(req: httpx.Request):
         counter["requests"] += 1
         counter["authorized"] += "authorization" in req.headers
+        if counter.get("reject_token") and "authorization" in req.headers:  # a deleted / expired token
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if req.url.path == "/rate_limit":
+            return httpx.Response(200, json={"resources": {"core": {"limit": 5000, "remaining": 4999, "reset": 0}}})
         if req.url.path.startswith("/users/dev"):  # public REST profile (used without a token)
             login, _, rest = req.url.path.removeprefix("/users/").partition("/")
             user, repos = rest_payload(dev_node(int(login.removeprefix("dev"))))
@@ -177,3 +181,18 @@ async def test_every_fetched_profile_is_saved_whatever_the_outcome(mocked_github
         assert len(rows) == TOTAL  # qualified and rejected alike
         assert sum(r.outcome == "rejected" for r in rows) == len(range(0, TOTAL, 3))
         assert all(r.raw and r.raw["login"] == r.login for r in rows)  # the full GitHub response is kept
+
+
+async def test_a_rejected_token_does_not_stop_the_search(mocked_github, monkeypatch):
+    # a saved token GitHub no longer accepts (deleted / expired): the search continues without it
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(get_settings(), "github_token", SecretStr("ghp_deletedtokenxxxxxxxxxxxxxxxxxxxxxx"))
+    mocked_github["reject_token"] = True
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.matched == TOTAL - len(range(0, TOTAL, 3))
+        assert "rejected the saved token" in job.error_log[0]["message"]
+    assert not mgr.progress.authenticated and mocked_github["graphql"] == 0

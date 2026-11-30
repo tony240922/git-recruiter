@@ -12,9 +12,13 @@
         <button type="button" :class="{ active: p.mode !== 'hybrid' }" @click="p.mode = 'direct'" title="Search GitHub by location and language"><i data-lucide="search"></i>Broad</button>
         <button type="button" :class="{ active: p.mode === 'hybrid' }" @click="p.mode = 'hybrid'" title="Broad search, then the followers and following of the best matches"><i data-lucide="share-2"></i>Deep</button>
       </div>
+      <label class="field field-name">
+        <span>Name <em>optional</em></span>
+        <input class="form-control" x-model="p.name" placeholder="e.g. Jack Doan" title="Only people whose GitHub profile name contains this">
+      </label>
       <label class="field field-seeds" x-show="p.mode === 'hybrid'" x-cloak>
-        <span>Seed developers <em>optional</em></span>
-        <input class="form-control" x-model="p.seeds" placeholder="GitHub usernames, e.g. octocat, gvanrossum" title="Deep search also explores who these developers follow and are followed by (up to 10)">
+        <span>Seed GitHub usernames <em>optional</em></span>
+        <input class="form-control" x-model="p.seeds" placeholder="e.g. octocat, gvanrossum" title="Deep search also explores who these GitHub accounts follow and are followed by (usernames, not names; up to 10)">
       </label>
       <label class="field field-location">
         <span>Location</span>

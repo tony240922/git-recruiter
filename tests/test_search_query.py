@@ -39,3 +39,9 @@ def test_initial_shards_dedupes():
 def test_shard_roundtrip():
     s = Shard("Pune", "2011-01-01", None)
     assert Shard.from_dict(s.to_dict()) == s
+
+
+def test_name_is_matched_against_the_profile_name():
+    assert build_user_query(Shard("Texas"), "Python", name="Jack Doan") == 'type:user "Jack Doan" in:name location:Texas language:Python'
+    assert build_user_query(Shard(""), None, name="Martin") == "type:user Martin in:name"
+    assert "in:name" not in build_user_query(Shard(""), None, name="  ")

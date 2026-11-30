@@ -5,6 +5,7 @@
 {% macro params_summary(p) -%}
   {% set mode = p.mode or 'direct' %}
   <span class="chip">{{ {'direct': 'Broad', 'network': 'Network', 'hybrid': 'Deep'}.get(mode, mode) }}</span>
+  {%- if p.name %} name “{{ p.name }}” ·{% endif %}
   {%- if mode != 'direct' and p.seeds %} seeds {{ p.seeds|map('string')|map('truncate', 40)|join(', ') }} · depth {{ p.max_depth }} ·{% endif %}
   {{ {'US': 'United States', 'IN': 'India', 'ANY': 'Any country'}.get(p.country, p.country) }}{% if p.region %} / {{ p.region }}{% endif %}
   · {{ p.language }}{% if p.role and p.role != 'All' %} · {{ p.role }}{% endif %}

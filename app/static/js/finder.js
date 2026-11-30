@@ -5,7 +5,7 @@
   const DEFAULTS = {
     mode: "direct", country: "US", region: "", language: "Python", role: "All", activity_days: 90, keywords: "",
     company: "", max_results: 200, min_followers: 0, min_repos: 0, request_budget: 1000,
-    hireable_only: false, require_email: false, seeds: "",
+    hireable_only: false, require_email: false, seeds: "", name: "",
   };
   // Fixed settings sent with every search (not in the form); Deep = "hybrid" in the engine
   const FIXED = {

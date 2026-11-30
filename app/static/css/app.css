@@ -137,6 +137,7 @@ svg.lucide.i-xs { width: 12px; height: 12px; }
 .field > span em { font-style: normal; opacity: 0.75; }
 .field .form-control, .field .form-select { font-size: 0.8rem; min-height: 32px; padding-top: 0.25rem; padding-bottom: 0.25rem; }
 .field .input-group .form-select { flex: 0 0 122px; }
+.field-name { flex: 0 1 150px; }
 .field-seeds { flex: 1 1 170px; }
 .field-location { flex: 1 1 250px; }
 .field-lang { flex: 0 1 120px; }

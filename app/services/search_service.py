@@ -212,6 +212,7 @@ def normalize_params(p: dict) -> dict:
         "activity_days": num("activity_days", 90, 0, 365),
         "keywords": str(p.get("keywords") or "").strip()[:200],
         "company": str(p.get("company") or "").strip()[:100],
+        "name": str(p.get("name") or "").replace('"', "").strip()[:100],  # a person's name to look for
         "max_results": num("max_results", 200, 1, 5000),
         "min_followers": num("min_followers", 0, 0, 100000),
         "min_repos": num("min_repos", 0, 0, 10000),
@@ -315,13 +316,19 @@ class SearchJobManager:
             node_id, login = c.node_id, c.login
         token = settings.github_token.get_secret_value() if settings.github_token else None
         since = (utcnow() - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        async with GitHubClient(token) as gh:
-            if token:
-                nodes = await gh.fetch_profiles([node_id], since)
-            else:
+        nodes: list[dict] = []
+        if token:
+            try:
+                async with GitHubClient(token) as gh:
+                    nodes = await gh.fetch_profiles([node_id], since)
+                    self.last_rate = gh.rate.to_dict()
+            except GitHubAuthError:
+                token = None  # the saved token was rejected: fetch the public profile without it
+        if not token:
+            async with GitHubClient(None) as gh:
                 node = await gh.fetch_profile_rest(login)
                 nodes = [node] if node else []
-            self.last_rate = gh.rate.to_dict()
+                self.last_rate = gh.rate.to_dict()
         prof = parse_profile(nodes[0]) if nodes else None
         if prof is None:
             raise GitHubError("Profile not found on GitHub")
@@ -428,8 +435,10 @@ class SearchJobManager:
         if problem:
             self._finish("failed", problem)
             return
-        # The token is optional: without one, GitHub's public REST limits apply (about 60 requests / hour)
+        # The token is optional: without one, GitHub's public REST limits apply (about 60 requests / hour).
+        # A saved token GitHub no longer accepts (deleted, expired) must not stop the search.
         token = settings.github_token.get_secret_value() if settings.github_token else None
+        token = await self._usable_token(token)
         self.progress.authenticated = bool(token)
         if not token:
             self.progress.message = "No GitHub token: public limits (about 30 profiles per hour)"
@@ -468,12 +477,29 @@ class SearchJobManager:
                 self._finish("interrupted", "Stopped with the application. Resume to continue.")
             else:
                 self._finish("cancelled", "Cancelled")
-        except GitHubAuthError as exc:
-            self._finish("failed", str(exc))
+        except GitHubAuthError as exc:  # the token stopped working during the search
+            self._record_error(str(exc))
+            self._finish("failed", "GitHub stopped accepting the token during the search. Resume to continue "
+                                   "(it continues without the token if GitHub still rejects it).")  # fmt: skip
         except Exception as exc:  # never crash the server because of a job
             log.exception("Search job %s failed", job_id)
             self._record_error(f"Unexpected error: {exc}")
             self._finish("failed", f"Stopped after an unexpected error: {exc}. You can resume it.")
+
+    async def _usable_token(self, token: str | None) -> str | None:
+        """The saved token if GitHub accepts it; None (search without it) if GitHub rejects it."""
+        if not token:
+            return None
+        try:
+            async with GitHubClient(token, max_retries=1, should_cancel=lambda: self._cancel) as gh:
+                self.last_rate = await gh.rate_limit()  # free: /rate_limit does not count against the limits
+            return token
+        except GitHubAuthError:
+            self._record_error("GitHub rejected the saved token (deleted or expired), so this search runs without it. "
+                               "Add a new token or remove it in Settings.")  # fmt: skip
+            return None
+        except GitHubError:
+            return token  # GitHub not reachable right now: keep the token; the search retries on its own
 
     # ------------------------------------------------------------- direct search
     async def _direct_phase(self, run: _Run, ck: dict, cap: int) -> None:
@@ -495,8 +521,9 @@ class SearchJobManager:
             idx, page = d["shard_index"], d["page"]
             shard = Shard.from_dict(shards[idx])
             q = build_user_query(
-                shard, params.get("language"), params.get("min_followers"), params.get("min_repos"), max_created
-            )
+                shard, params.get("language"), params.get("min_followers"), params.get("min_repos"), max_created,
+                name=params.get("name"),
+            )  # fmt: skip
             self.progress.current_query = q
             self.progress.shard_index = idx
             self.progress.message = f"Searching {shard.location or 'all locations'} (page {page})"

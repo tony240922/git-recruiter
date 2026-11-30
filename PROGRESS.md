@@ -1,5 +1,18 @@
 # PROGRESS.md
 
+## 2026-11-30 — Rejected token no longer stops searches; search by name
+
+- Searches #20–#22 failed at once with "GitHub rejected the token (401)": the token saved in `.env` was deleted or
+  expired on GitHub. Since the token is optional, a search now checks it first (free `/rate_limit` call) and, if GitHub
+  rejects it, continues without it (public limits) and records why in the job's error log. A token that stops working
+  mid-search ends the search as resumable; resuming continues without it. The drawer's "refresh from GitHub" falls back
+  the same way; Settings → Test connection explains a rejected token; the status bar shows the public limits instead.
+- **Name** field in the finder (GitHub `"<name>" in:name`): searches #15–#18 had put a person's name ("Jack Doan") into
+  "State or city", and first names into the seed field. The seed field is now labelled "Seed GitHub usernames".
+- The saved form's API budget of 30 came from a test search of mine; reset to 1000.
+- Tests: 94 pass. Live: search #23 (name "Jack Doan") completed with the rejected token still saved, found the 3
+  "Jack Doan" accounts, 7 public requests.
+
 ## 2026-11-27 — GitHub Codespaces
 
 - `.devcontainer/devcontainer.json`: Python 3.12 container; installs requirements + UI libraries once, starts DevSource

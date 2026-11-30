@@ -82,8 +82,10 @@ async def github_check():
             rate = await gh.rate_limit()
             manager.last_rate = rate
         return {"ok": True, "login": login, "authenticated": bool(token), "rate": rate}
-    except GitHubAuthError as exc:
-        return {"ok": False, "message": str(exc)}
+    except GitHubAuthError:
+        return {"ok": False, "token_rejected": True,
+                "message": "GitHub rejected the saved token (deleted or expired). Searches still work without it "
+                           "(about 30 profiles per hour): paste a new token, or remove this one."}  # fmt: skip
     except GitHubError as exc:
         return {"ok": False, "message": f"Could not reach GitHub: {exc}"}
 
@@ -92,11 +94,15 @@ async def github_check():
 async def rate_limit():
     if manager.active:
         return manager.last_rate
-    try:
-        async with GitHubClient(_token(), max_retries=1) as gh:
-            manager.last_rate = await gh.rate_limit()  # /rate_limit does not count against limits
-    except GitHubError:
-        pass
+    for token in dict.fromkeys([_token(), None]):  # the saved token, then (if rejected) the public limits
+        try:
+            async with GitHubClient(token, max_retries=1) as gh:
+                manager.last_rate = await gh.rate_limit()  # /rate_limit does not count against limits
+            break
+        except GitHubAuthError:
+            continue
+        except GitHubError:
+            break
     return manager.last_rate
 
 

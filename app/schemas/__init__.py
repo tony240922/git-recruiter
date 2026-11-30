@@ -13,6 +13,7 @@ class SearchStart(BaseModel):
     activity_days: int = 90
     keywords: str = ""
     company: str = ""
+    name: str = ""  # a person's name to look for (matched against GitHub's full-name field)
     max_results: int = 200
     min_followers: int = 0
     min_repos: int = 0

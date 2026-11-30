@@ -39,8 +39,12 @@ def build_user_query(
     min_followers: int | None = None,
     min_repos: int | None = None,
     max_created: str | None = None,
+    name: str | None = None,
 ) -> str:
     parts = ["type:user"]
+    if name and name.strip():
+        # a person's name (or part of it), matched against the profile's full name by GitHub
+        parts.append(f"{_quote(name)} in:name")
     if shard.location:
         parts.append(f"location:{_quote(shard.location)}")
     if language and language.lower() != "any":
