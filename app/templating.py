@@ -28,6 +28,8 @@ SOURCE_LABELS = {
     "github_profile": "GitHub profile (public)",
     "github_bio": "GitHub bio (public)",
     "github_social": "GitHub social links",
+    "github_repo": "GitHub repository (public)",
+    "github_readme": "GitHub profile README (public)",
     "candidate_provided": "Candidate-provided",
     "manual": "Manual entry",
     "provider": "Authorized provider",

@@ -52,8 +52,9 @@ The token is stored only in `.env` in this folder.
 2. **Qualification**: every profile is checked against your criteria — each one passes, fails, or is *unknown* (the profile
    doesn't say, e.g. no location). Any fail → not stored. Only unknowns → **Needs review**: open the drawer and press
    *Mark qualified* or *Not qualified* (your decision is kept even if a later search sees the profile again).
-   Use the *qualification* filter above the table to work through the review queue.
-3. Click **Email / Phone / LinkedIn / Portfolio** above the table to filter instantly.
+   Faster: press **Review one by one** — each person opens in turn; press **Q** (qualified), **X** (not a match) or
+   **S** (skip).
+3. Click **Email / Phone / LinkedIn / Portfolio / Resume** above the table to filter instantly.
 4. **Phone numbers**: click **+ Add** in the Phone column to record a number the candidate gave you (phones are never
    taken from GitHub).
 5. Click a row to open the **details drawer** (↑/↓ or Alt+↑/↓ to move between candidates, Esc to close).
@@ -65,11 +66,15 @@ The token is stored only in `.env` in this folder.
 ## What data you can expect
 GitHub rarely provides phone numbers or resumes, and only some developers publish an email. DevSource **never guesses
 emails, never reads commit-history emails and never scrapes phone numbers** — missing values show as "Not available".
-Phone numbers and most resumes come from candidates themselves (add them in the drawer).
+Phone numbers and most resumes come from candidates themselves (add them in the drawer). Resume *links* are recorded
+when a developer published one clearly labelled resume / CV: website, bio, a repository named `resume` / `cv`, or their
+profile README (about 1–2% of developers do).
 
 ## Files
 - `data\devsource.db` — database · `data\resumes\` — uploaded resumes · `data\exports\` — exports (default) · `data\logs\` — logs.
   These contain personal data: keep the drive encrypted (BitLocker) and don't share or commit the folder.
+- `data\backups\` — database copies: made once a day at start-up, before upgrades and before "Delete all data"; the
+  newest 7 are kept. **Settings → Backups** has *Back up now*, downloads and how to restore.
 
 ## Troubleshooting
 | Problem | Fix |

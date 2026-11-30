@@ -92,6 +92,18 @@
         <button class="btn btn-sm btn-ghost" @click="$store.drawer.close()" title="Close (Esc)"><i data-lucide="x"></i></button>
       </div>
     </div>
+    <div class="ds-review-bar" x-show="$store.drawer.review" x-cloak>
+      <div class="small"><b>Review</b> <span class="text-body-secondary" x-text="$store.drawer.reviewLeft()"></span></div>
+      <div class="d-flex flex-wrap gap-1 ms-auto">
+        <button class="btn btn-sm btn-success" @click="$store.drawer.decide('qualified')" :disabled="$store.drawer.busy" title="Qualified (Q)">
+          <i data-lucide="check" class="i-sm"></i> Qualified <kbd>Q</kbd></button>
+        <button class="btn btn-sm btn-outline-danger" @click="$store.drawer.decide('rejected')" :disabled="$store.drawer.busy" title="Not a match (X)">
+          <i data-lucide="x" class="i-sm"></i> Not a match <kbd>X</kbd></button>
+        <button class="btn btn-sm btn-outline-secondary" @click="$store.drawer.next()" :disabled="$store.drawer.busy" title="Skip for now (S)">
+          Skip <kbd>S</kbd></button>
+        <button class="btn btn-sm btn-link" @click="$store.drawer.review = false" title="Leave review mode">Exit</button>
+      </div>
+    </div>
     <div id="drawer-body" class="ds-drawer-body">
       <div class="p-4 text-body-secondary small">Select a candidate.</div>
     </div>

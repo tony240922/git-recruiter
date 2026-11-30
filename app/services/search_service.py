@@ -19,6 +19,7 @@ the SSE stream and checkpointed to SQLite after every page.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -38,7 +39,7 @@ from app.integrations.github.client import (
     GitHubError,
     GitHubServerError,
 )
-from app.integrations.github.parsing import ProfileData, is_incomplete, parse_profile
+from app.integrations.github.parsing import ProfileData, is_incomplete, parse_profile, resume_links_in_readme
 from app.integrations.github.search_query import (
     SEARCH_RESULT_CAP,
     Shard,
@@ -62,6 +63,7 @@ MAX_PAGES_PER_SHARD = SEARCH_RESULT_CAP // 100
 # failing on it (502s / timeouts on the heavy profile query). Smaller batches get the full retries.
 MIN_SPLIT_BATCH = 5
 SPLIT_RETRIES = 2
+README_BATCH = 10  # profile READMEs read per GraphQL request (resume links)
 
 MODES = ("direct", "network", "hybrid")
 # What the finder offers: Broad = GitHub search by filters; Deep = the same, then the networks of the best matches
@@ -328,6 +330,7 @@ class SearchJobManager:
             try:
                 async with GitHubClient(token) as gh:
                     nodes = await gh.fetch_profiles([node_id], since)
+                    await self._readme_into(gh, nodes)
                     self.last_rate = gh.rate.to_dict()
             except GitHubAuthError:
                 token = None  # the saved token was rejected: fetch the public profile without it
@@ -335,11 +338,28 @@ class SearchJobManager:
             async with GitHubClient(None) as gh:
                 node = await gh.fetch_profile_rest(login)
                 nodes = [node] if node else []
+                await self._readme_into(gh, nodes)
                 self.last_rate = gh.rate.to_dict()
         prof = parse_profile(nodes[0]) if nodes else None
         if prof is None:
             raise GitHubError("Profile not found on GitHub")
         await asyncio.to_thread(self._upsert_one, prof)
+
+    @staticmethod
+    async def _readme_into(gh: GitHubClient, nodes: list[dict]) -> None:
+        """Refresh: read the profile README for resume links too (a failed lookup keeps earlier links)."""
+        if not nodes or not nodes[0].get("login"):
+            return
+        login = nodes[0]["login"]
+        try:
+            texts = await gh.profile_readmes([login])
+        except GitHubAuthError:
+            raise
+        except GitHubError as exc:
+            log.info("Could not read @%s's profile README: %s", login, exc)
+            return
+        if login in texts:
+            nodes[0]["_readmeResumes"] = resume_links_in_readme(texts[login], login, nodes[0].get("name"))
 
     # ------------------------------------------------------------ internals
     @staticmethod
@@ -554,9 +574,10 @@ class SearchJobManager:
                     continue
 
             items = [it for it in res["items"] if it.get("id") is not None]
-            self.progress.discovered += len(items)
+            fresh = self._count_page(ck, f"direct:{page}:{json.dumps(shards[idx], sort_keys=True)}", len(items))
             self.progress.message = f"Searching {shard.location or 'all locations'} (page {page}): checking profiles"
-            await self._discover(run, [Found(int(it["id"]), it.get("node_id"), it.get("login")) for it in items])
+            await self._discover(run, [Found(int(it["id"]), it.get("node_id"), it.get("login")) for it in items],
+                                 fresh=fresh)  # fmt: skip
 
             if len(res["items"]) < page_size or page >= MAX_PAGES_PER_SHARD:
                 d.update(shard_index=idx + 1, page=1)
@@ -571,7 +592,7 @@ class SearchJobManager:
         job_id, max_depth = self.progress.job_id, run.params["max_depth"]
         n = ck.setdefault("network", {})
         if not n.get("seeded"):
-            await self._seed(run)
+            await self._seed(run, ck)
             n["seeded"] = True
             self._save_checkpoint(ck)
         with session_scope() as db:
@@ -601,7 +622,7 @@ class SearchJobManager:
             self._save_checkpoint(ck)
         self.progress.frontier = 0
 
-    async def _seed(self, run: _Run) -> None:
+    async def _seed(self, run: _Run, ck: dict) -> None:
         """Resolve the seeds: usernames, and repositories (owner/name) whose top contributors become seeds.
         Seeds are candidates too, qualified like anyone else."""
         found: list[Found] = []
@@ -629,8 +650,8 @@ class SearchJobManager:
                 continue
             found += [Found(u["id"], u["node_id"], u["login"], 0, "seed", seed if is_repo else None,
                             "contrib" if is_repo else None) for u in users]  # fmt: skip
-        self.progress.discovered += len(found)
-        await self._discover(run, found)
+        fresh = self._count_page(ck, "seeds", len(found))
+        await self._discover(run, found, fresh=fresh)
         ids = [f.github_id for f in found]
         with session_scope() as db:
             if run.params["mode"] == "hybrid" and run.params.get("auto_seeds"):
@@ -658,11 +679,11 @@ class SearchJobManager:
                 self._sync(run.gh)
             got = len(users)
             users = users[: limit - fetched]
-            self.progress.discovered += len(users)
+            fresh = self._count_page(ck, f"network:{node.github_id}:{relation}:{page}", len(users))
             await self._discover(run, [
                 Found(u["id"], u.get("node_id"), u.get("login"), node.depth + 1, "network", node.login, rel)
                 for u in users
-            ])  # fmt: skip
+            ], fresh=fresh)  # fmt: skip
             fetched += len(users)
             ck["network"].update(node=node.github_id, relation=relation, page=page + 1)
             self._save_checkpoint(ck)
@@ -671,12 +692,24 @@ class SearchJobManager:
             page += 1
 
     # ---------------------------------------------------- shared evaluation path
-    async def _discover(self, run: _Run, found: list[Found]) -> None:
+    def _count_page(self, ck: dict, key: str, n: int) -> bool:
+        """Count a page of accounts as discovered, once. A resumed job reads again the page it stopped on;
+        that page was counted the first time, so its accounts are neither discovered nor duplicates again.
+        Returns False for such a re-read page."""
+        if ck.get("counted") == key:
+            return False
+        self.progress.discovered += n
+        ck["counted"] = key
+        self._save_checkpoint(ck)
+        return True
+
+    async def _discover(self, run: _Run, found: list[Found], fresh: bool = True) -> None:
         """Register newly seen accounts (skipping ones this job already saw), then evaluate them."""
         if not found:
             return
         new = await asyncio.to_thread(self._register, found)
-        self.progress.duplicates += len(found) - len(new)
+        if fresh:
+            self.progress.duplicates += len(found) - len(new)
         await self._evaluate(run, new)
 
     def _register(self, found: list[Found]) -> list[Found]:
@@ -731,7 +764,8 @@ class SearchJobManager:
             self.progress.processed += 1
             evaluated.append((f, prof, q))
 
-        counts = await asyncio.to_thread(self._persist, fetched_nodes, evaluated, run, nodes)
+        evaluated, readme_nodes = await self._add_readme_resumes(run, evaluated, nodes, cached)
+        counts = await asyncio.to_thread(self._persist, fetched_nodes, evaluated, run, nodes, readme_nodes)
         self.progress.matched += counts["qualified"]
         self.progress.review += counts["review"]
         self.progress.rejected += counts["rejected"]
@@ -739,6 +773,56 @@ class SearchJobManager:
         archived = await asyncio.to_thread(archive_if_over_limit)
         if archived:
             self.progress.message = f"Saved {archived['rows']} profiles to Excel and cleared the profile store"
+
+    async def _add_readme_resumes(self, run: _Run, evaluated: list, nodes: dict[int, dict],
+                                  cached: dict[int, dict]) -> tuple[list, list[dict]]:  # fmt: skip
+        """Candidates worth keeping (qualified / review) whose profile shows no resume link: look for a link
+        labelled resume / CV in their public profile README. The result is kept with the profile
+        (`_readmeResumes`, also when nothing is found) so it is looked up once. Returns the evaluations with
+        re-read profiles, and the cached profiles that gained a README result."""
+        want = {
+            f.github_id: prof.login for f, prof, q in evaluated
+            if q is not None and q.outcome in (QUALIFIED, REVIEW) and f.github_id in nodes
+            and "_readmeResumes" not in nodes[f.github_id] and not any(c.kind == "resume_link" for c in prof.contacts)
+        }  # fmt: skip
+        if not want:
+            return evaluated, []
+        self.progress.message = f"Looking for resumes in {len(want)} profile README(s)"
+        texts = await self._fetch_readmes(run, list(want.values()))
+        out, touched = [], []
+        for f, prof, q in evaluated:
+            login = want.get(f.github_id)
+            if login is not None and login in texts:
+                node = nodes[f.github_id]
+                node["_readmeResumes"] = resume_links_in_readme(texts[login], login, prof.name)
+                prof = parse_profile(node) or prof
+                if f.github_id in cached:
+                    touched.append(node)
+            out.append((f, prof, q))
+        return out, touched
+
+    async def _fetch_readmes(self, run: _Run, logins: list[str]) -> dict[str, str | None]:
+        """Profile README texts by login (None: they have none). Logins whose lookup failed are left out,
+        so they are tried again the next time the profile is seen."""
+        texts: dict[str, str | None] = {}
+
+        async def fetch(batch: list[str]) -> None:
+            async with run.sem:
+                await self._wait_if_paused()
+                if self._cancel:
+                    raise GitHubCancelled()
+                try:
+                    texts.update(await run.gh.profile_readmes(batch))
+                except (GitHubAuthError, GitHubCancelled):
+                    raise
+                except GitHubError as exc:
+                    log.info("Could not read %s profile README(s): %s", len(batch), exc)
+                finally:
+                    self._sync(run.gh)
+
+        size = README_BATCH if run.graphql else 1
+        await asyncio.gather(*(fetch(logins[i : i + size]) for i in range(0, len(logins), size)))
+        return texts
 
     async def _fetch_graphql(self, run: _Run, node_ids: list[str]) -> list[dict]:
         """With a token: profiles in batched GraphQL requests. Profiles GitHub returned incomplete (null
@@ -821,7 +905,8 @@ class SearchJobManager:
             # incomplete answers cached before this check existed are fetched again
             return {r.github_id: r.payload for r in rows if not is_incomplete(r.payload)}
 
-    def _persist(self, fetched_nodes: list[dict], evaluated: list, run: _Run, nodes: dict[int, dict]) -> dict:
+    def _persist(self, fetched_nodes: list[dict], evaluated: list, run: _Run, nodes: dict[int, dict],
+                 readme_nodes: list[dict] = ()) -> dict:  # fmt: skip
         """Save every fetched profile; store qualified (up to the maximum) and review candidates; record statuses."""
         job_id, p = self.progress.job_id, self.progress
         counts = {"qualified": 0, "review": 0, "rejected": 0, "known": 0}
@@ -842,6 +927,10 @@ class SearchJobManager:
                     else:
                         db.add(ProfileCache(node_id=node["id"], github_id=node.get("databaseId") or 0,
                                             activity_days=run.activity_days, payload=node, fetched_at=now))  # fmt: skip
+                for node in readme_nodes:  # cached profiles whose README was just read keep that result
+                    row = db.get(ProfileCache, node.get("id") or "")
+                    if row:
+                        row.payload = dict(node)
             room = max(0, p.max_results - p.matched)
             review_room = (p.max_results - job_repo.count_results(db, job_id, REVIEW)) if run.params.get(
                 "review_unknown", True) else 0  # fmt: skip

@@ -225,3 +225,21 @@ def test_manual_review_and_qualification_filter(client):
     assert client.get(f"/api/candidates/{cid7}").json()["qualification"] == "review"
     r = client.post(f"/partials/candidates/{cid7}/review", data={"decision": "maybe"}, headers=H)
     assert "Unknown review decision" in r.text
+
+
+def test_review_queue_decisions_over_the_json_api(client):
+    from app.services.matching import Criteria, qualify
+
+    prof = parse_profile(user_node(8, location=None))
+    with session_scope() as db:
+        cid8 = repo.upsert_profile(db, prof)
+        repo.set_qualification(db, cid8, qualify(prof, Criteria.from_params({"country": "US"})).to_dict())
+    assert client.post(f"/api/candidates/{cid8}/review", json={"decision": "rejected"}).status_code == 403  # header
+    r = client.post(f"/api/candidates/{cid8}/review", json={"decision": "rejected"}, headers=H)
+    assert r.status_code == 200 and r.json()["qualification"] == "rejected" and r.json()["qualification_manual"]
+    ids = [x["login"] for x in client.get("/api/candidates", params={"qualification": "review"}).json()["data"]]
+    assert "dev8" not in ids  # decided: it leaves the review queue
+    assert client.post(f"/api/candidates/{cid8}/review", json={"decision": "maybe"}, headers=H).status_code == 422
+    assert client.post("/api/candidates/999999/review", json={"decision": "qualified"}, headers=H).status_code == 404
+    page = client.get("/").text
+    assert "Review one by one" in page and "ds-review-bar" in page

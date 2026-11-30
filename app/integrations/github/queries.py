@@ -78,3 +78,17 @@ query Profiles($ids: [ID!]!, $since: DateTime!) {
 VIEWER_QUERY = """
 query { viewer { login } rateLimit { remaining limit resetAt } }
 """
+
+
+def profile_readme_query(count: int) -> str:
+    """One GraphQL request for the profile READMEs (repository <login>/<login>) of `count` users.
+    Logins are passed as variables $l0..$lN, never pasted into the query."""
+    blob = "... on Blob { text }"
+    parts = [
+        f'u{i}: repository(owner: $l{i}, name: $l{i}) {{ a: object(expression: "HEAD:README.md") {{ {blob} }} '
+        f'b: object(expression: "HEAD:readme.md") {{ {blob} }} }}'
+        for i in range(count)
+    ]
+    params = ", ".join(f"$l{i}: String!" for i in range(count))
+    body = "\n  ".join(["rateLimit { cost remaining limit resetAt }", *parts])
+    return f"query Readmes({params}) {{\n  {body}\n}}"

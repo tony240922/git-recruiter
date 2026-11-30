@@ -1,5 +1,33 @@
 # PROGRESS.md
 
+## 2026-11-30 — Backups, review queue, resume links, resumed-search counters
+
+- **Backups** (`services/backup_service.py`): consistent copies of the database through SQLite's backup API (a file
+  copy while the app writes can be broken) in `data/backups`, newest 7 kept. Made automatically at startup when the
+  newest copy is over a day old (before retention runs), before an Alembic upgrade changes the schema, and before
+  "Delete all data" (which deletes nothing if that backup fails). Settings → Backups: "Back up now", list, download,
+  restore steps. API: `GET/POST /api/backups`, `GET /api/backups/{name}` (names validated, nothing outside the folder).
+- **Review queue**: "Review one by one" next to "Needs review" filters to review candidates and opens the drawer in
+  review mode: Qualified (Q), Not a match (X), Skip (S / →), back (←), "N left to review"; each decision moves to the
+  next person. New JSON route `POST /api/candidates/{id}/review` (same rules as the drawer's buttons: a manual
+  decision is never overwritten by a later search).
+- **Resume links** (still links only, never downloaded): besides a website / bio link labelled resume, DevSource now
+  recognises the person's own repositories named "resume" / "cv" / "<login>-cv" or described "My resume ..." (link =
+  the repo's website if it has one), and links labelled Resume / CV (text, image alt or shields.io badge) or pointing
+  to a resume file in their public profile README (`<login>/<login>`). Labels must say only resume / CV apart from
+  filler words and their own name, so "Resume Parser", `cv-llm-goat` or `fruit_ninja_cv` are not resumes. The README
+  is read only for qualified / review candidates with no resume link yet: one GraphQL request per 10 people (one REST
+  request each without a token); the result is kept with the cached profile (`_readmeResumes`) so it is read once.
+  New contact sources `github_repo` and `github_readme`; README links are kept when a later fetch did not read the README.
+  The drawer's refresh reads the README too.
+- **Counters**: a resumed job re-reads the page it stopped on; that page is no longer counted again as discovered and
+  duplicates (`_count_page` marks the counted page in the checkpoint).
+- **Data**: the 99 candidates from search #2 (before scoring existed) were scored from saved data: all 99 qualified.
+  Resume lookup over the 636 existing candidates (63 GraphQL requests): 630 READMEs checked, 149 exist, only 5 mention a
+  resume / CV at all; 9 candidates now have a resume link (6 from repositories, 3 from READMEs). Resumes are rare on GitHub.
+- Tests: 120 pass (backups, review route, resume detection and lookup with and without a token, resumed-page counters).
+  Live: review queue (keys, skip, decide, count), resume tab, Back up now checked in the browser.
+
 ## 2026-11-30 — Search #25 crash; incomplete GitHub answers
 
 - **Crash**: search #25 stopped at 80/100 with `'NoneType' object has no attribute 'get'`: GitHub returned a `null`
@@ -245,8 +273,6 @@
 - Visual pass in a real browser (light + dark) and tuning column widths.
 
 ### Known issues / risks
-- When a search resumes mid-page, that page is re-processed: no duplicate candidates/results, but the
-  discovered/processed counters can over-count by up to one page.
 - A cached profile is re-used only for the same activity window; changing the window re-fetches.
 - Experience level is approximated by account age (advanced filter); GitHub has no reliable signal.
 - `Washington` (state) vs Washington DC is resolved by "DC" in the text only.

@@ -43,6 +43,8 @@ CONTACT_SOURCES = [
     "github_profile",  # public email field / website field on the GitHub profile
     "github_bio",  # explicitly written in the public GitHub bio
     "github_social",  # GitHub social accounts (LinkedIn etc.)
+    "github_repo",  # their own public repository named resume / cv
+    "github_readme",  # a link labelled resume / CV in their public GitHub profile README
     "candidate_provided",  # the candidate gave it to you
     "manual",  # you entered it from another authorized source
     "provider",  # an authorized recruitment data provider

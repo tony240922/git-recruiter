@@ -6,6 +6,7 @@ import hmac
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
@@ -15,7 +16,7 @@ from app.integrations.github.client import GitHubAuthError, GitHubClient, GitHub
 from app.models import Candidate, ProfileCache, SearchJob
 from app.repositories import preferences as prefs_repo
 from app.schemas import RuntimeSettings, TokenUpdate
-from app.services import resume_service
+from app.services import backup_service, resume_service
 from app.services.retention_service import apply_retention
 from app.services.search_service import manager
 
@@ -117,6 +118,10 @@ def delete_all(request: Request, confirm: str = "", db: Session = Depends(get_db
         raise HTTPException(422, "Type DELETE to confirm")
     if manager.active:
         raise HTTPException(409, "Cancel the running search first")
+    try:
+        backup_service.create_backup("beforedelete")  # "Delete all" can be undone from this copy
+    except Exception as exc:
+        raise HTTPException(500, f"Nothing was deleted: the backup before deleting failed ({exc})") from exc
     for c in db.query(Candidate).all():
         resume_service.delete_all_files(c)
     db.execute(delete(Candidate))
@@ -124,6 +129,29 @@ def delete_all(request: Request, confirm: str = "", db: Session = Depends(get_db
     db.execute(delete(ProfileCache))
     db.commit()
     return {"ok": True}
+
+
+@router.get("/backups")
+def backups():
+    return {"backups": backup_service.list_backups(), "folder": str(backup_service.backup_dir()),
+            "keep": backup_service.KEEP}  # fmt: skip
+
+
+@router.post("/backups")
+def backup_now():
+    try:
+        path = backup_service.create_backup("manual")
+    except Exception as exc:
+        raise HTTPException(500, f"Backup failed: {exc}") from exc
+    return {"ok": True, "name": path.name}
+
+
+@router.get("/backups/{name}")
+def download_backup(name: str):
+    path = backup_service.resolve(name)
+    if path is None:
+        raise HTTPException(404, "Backup not found")
+    return FileResponse(path, media_type="application/octet-stream", filename=name)
 
 
 @router.post("/system/shutdown")

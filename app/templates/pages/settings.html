@@ -65,6 +65,27 @@
     </div>
   </section>
 
+  <section class="card card-body" x-init="loadBackups()">
+    <h2 class="fs-6"><i data-lucide="archive-restore" class="i-sm"></i> Backups</h2>
+    <p class="small text-body-secondary">A copy of the database is made automatically once a day when DevSource starts,
+      before a database upgrade and before "Delete all data". The newest <span x-text="backupKeep"></span> copies are kept.</p>
+    <div><button class="btn btn-sm btn-primary" @click="backupNow()" :disabled="backingUp">
+      <i data-lucide="hard-drive-download" class="i-sm"></i> <span x-text="backingUp ? 'Backing up...' : 'Back up now'"></span></button></div>
+    <ul class="list-unstyled small mt-2 mb-2">
+      <template x-for="b in backups" :key="b.name">
+        <li class="d-flex align-items-center gap-2 py-1 border-bottom">
+          <span x-text="new Date(b.created).toLocaleString()"></span>
+          <span class="text-body-secondary" x-text="(b.size / 1048576).toFixed(1) + ' MB'"></span>
+          <span class="badge text-bg-light border" x-show="backupKind(b.name)" x-text="backupKind(b.name)"></span>
+          <a class="ms-auto" :href="'/api/backups/' + encodeURIComponent(b.name)" title="Download this copy">Download</a>
+        </li>
+      </template>
+      <li class="text-body-secondary py-1" x-show="!backups.length">No backups yet.</li>
+    </ul>
+    <div class="small text-body-secondary">Folder: <code x-text="backupFolder"></code>. To restore: stop DevSource, copy a backup over
+      <code>data\devsource.db</code>, delete <code>devsource.db-wal</code> and <code>devsource.db-shm</code> next to it, then start DevSource.</div>
+  </section>
+
   <section class="card card-body">
     <h2 class="fs-6"><i data-lucide="palette" class="i-sm"></i> Appearance</h2>
     <button class="btn btn-sm btn-outline-secondary" @click="$store.app.toggleTheme()">Toggle light / dark</button>
@@ -88,6 +109,29 @@
       token: "",
       checkResult: "",
       confirmDelete: "",
+      backups: [],
+      backupFolder: "",
+      backupKeep: 7,
+      backingUp: false,
+      async loadBackups() {
+        try {
+          const r = await ds.api("/api/backups");
+          this.backups = r.backups; this.backupFolder = r.folder; this.backupKeep = r.keep;
+        } catch (e) { /* the status bar shows connection problems */ }
+      },
+      async backupNow() {
+        this.backingUp = true;
+        try {
+          await ds.api("/api/backups", { method: "POST" });
+          ds.toast("Database backed up", "success");
+          await this.loadBackups();
+        } catch (e) { ds.toast(e.message, "danger"); }
+        this.backingUp = false;
+      },
+      backupKind(name) {
+        const tag = (name.match(/-\d{6}-([a-z]+)\.db$/) || [])[1];
+        return { auto: "Automatic", manual: "Manual", upgrade: "Before upgrade", beforedelete: "Before delete all" }[tag] || "";
+      },
       async saveToken() {
         try {
           const r = await ds.api("/api/settings/token", { method: "PUT", json: { token: this.token.trim() } });
@@ -128,7 +172,8 @@
         try {
           await ds.api("/api/data/delete-all?confirm=DELETE", { method: "POST" });
           this.confirmDelete = "";
-          ds.toast("All candidate data deleted", "success");
+          ds.toast("All candidate data deleted (a backup was made first)", "success");
+          this.loadBackups();
         } catch (e) { ds.toast(e.message, "danger"); }
       },
     };

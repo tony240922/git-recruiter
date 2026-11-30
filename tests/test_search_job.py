@@ -16,7 +16,7 @@ from app.integrations.github import client as gh_client  # noqa: E402
 from app.main import run_migrations  # noqa: E402
 from app.models import Candidate, SearchJob, SearchJobResult  # noqa: E402
 from app.services import search_service  # noqa: E402
-from tests.conftest import rest_payload, user_node  # noqa: E402
+from tests.conftest import is_readme_query, readme_reply, rest_payload, user_node  # noqa: E402
 
 TOTAL = 30
 
@@ -48,10 +48,23 @@ def github_handler(counter):
                      for i in range(TOTAL)] if page == 1 else []
             return httpx.Response(200, json={"total_count": TOTAL, "items": items},
                                   headers={"x-ratelimit-resource": "search", "x-ratelimit-remaining": "28", "x-ratelimit-limit": "30"})
+        if req.url.path.endswith("/readme"):  # /repos/{login}/{login}/readme (no token)
+            counter["readme_rest"] += 1
+            login = req.url.path.split("/")[2]
+            text = (counter.get("readmes") or {}).get(login)
+            if text is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            import base64
+            return httpx.Response(200, json={"content": base64.b64encode(text.encode()).decode(), "encoding": "base64"})
         if req.url.path == "/graphql":
-            counter["graphql"] += 1
             import json
-            ids = json.loads(req.content)["variables"]["ids"]
+            body = json.loads(req.content)
+            if is_readme_query(body):
+                counter["readme_graphql"] += 1
+                counter["readme_logins"] += list(body["variables"].values())
+                return httpx.Response(200, json=readme_reply(body, counter.get("readmes")))
+            counter["graphql"] += 1
+            ids = body["variables"]["ids"]
             if counter["graphql_fail"] and (failure := counter["graphql_fail"](ids)) is not None:
                 return failure
             nodes = [dev_node(int(nid.replace("U_node", ""))) for nid in ids]
@@ -67,7 +80,8 @@ async def _nosleep(_s):
 @pytest.fixture
 def mocked_github(monkeypatch):
     # graphql_fail: optional ids -> httpx.Response to make GitHub fail on some profile batches
-    counter = {"requests": 0, "graphql": 0, "rest": 0, "authorized": 0, "graphql_fail": None}
+    counter = {"requests": 0, "graphql": 0, "rest": 0, "authorized": 0, "graphql_fail": None,
+               "readme_graphql": 0, "readme_rest": 0, "readmes": None, "readme_logins": []}
     real = gh_client.GitHubClient
 
     def factory(token, **kw):
@@ -241,3 +255,65 @@ async def test_one_unreadable_profile_does_not_stop_the_search(mocked_github, mo
         job = db.get(SearchJob, job_id)
         assert job.status == "completed" and job.matched == TOTAL - len(range(0, TOTAL, 3)) - 1
         assert any("@dev4" in e["message"] for e in job.error_log)
+
+
+async def test_resume_links_are_found_in_profile_readmes(mocked_github):
+    mocked_github["readmes"] = {"dev2": "Hi!\n[![Resume](https://img.shields.io/badge/Resume-blue)](https://dev2.example.com/resume.pdf)"}
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        assert db.get(SearchJob, job_id).status == "completed"
+        c = db.scalars(select(Candidate).where(Candidate.login == "dev2")).one()
+        assert c.has_resume and any(x.kind == "resume_link" and x.source == "github_readme"
+                                    and x.value == "https://dev2.example.com/resume.pdf" for x in c.contacts)
+        assert not db.scalars(select(Candidate).where(Candidate.login == "dev4")).one().has_resume
+    asked = set(mocked_github["readme_logins"])
+    assert asked == {f"dev{i}" for i in range(TOTAL) if i % 3}  # kept candidates only, never the rejected ones
+    assert mocked_github["readme_graphql"] == 2  # 20 READMEs, 10 per request
+
+    # the README result is kept with the cached profile: the same search again reads no README
+    await run_job({"country": "US", "region": "Texas"})
+    assert mocked_github["readme_graphql"] == 2
+
+
+async def test_resume_links_without_a_token(mocked_github, monkeypatch):
+    monkeypatch.setattr(get_settings(), "github_token", None)
+    mocked_github["readmes"] = {"dev5": "[My CV](cv.pdf)"}
+    await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        c = db.scalars(select(Candidate).where(Candidate.login == "dev5")).one()
+        assert c.has_resume and "https://github.com/dev5/dev5/blob/HEAD/cv.pdf" in [x.value for x in c.contacts]
+    assert mocked_github["readme_rest"] == US_DEVS and mocked_github["readme_graphql"] == 0
+
+
+async def test_readme_resume_survives_a_fetch_that_did_not_read_the_readme(mocked_github):
+    from app.integrations.github.parsing import parse_profile
+    from app.repositories import candidates as cand_repo
+
+    with session_scope() as db:
+        cid = cand_repo.upsert_profile(db, parse_profile(user_node(2, _readmeResumes=["https://x.io/cv.pdf"])))
+        cand_repo.upsert_profile(db, parse_profile(user_node(2)))  # README not read this time: keep the link
+        assert db.get(Candidate, cid).has_resume
+        cand_repo.upsert_profile(db, parse_profile(user_node(2, _readmeResumes=[])))  # read, link gone: drop it
+        assert not db.get(Candidate, cid).has_resume
+
+
+async def test_a_resumed_page_is_not_counted_twice(mocked_github, monkeypatch):
+    # the job stops while it checks the profiles of a page; on resume it reads that page again
+    real, calls = search_service.SearchJobManager._evaluate, {"n": 0}
+
+    async def crash_once(self, run, found):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("power cut")
+        return await real(self, run, found)
+    monkeypatch.setattr(search_service.SearchJobManager, "_evaluate", crash_once)
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        assert db.get(SearchJob, job_id).status == "failed"
+    await mgr.resume(job_id)
+    await asyncio.wait_for(mgr._task, timeout=20)
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed", job.message
+        assert job.discovered == TOTAL and job.duplicates == 0  # was 2 x TOTAL discovered and TOTAL duplicates
+        assert job.matched == US_DEVS

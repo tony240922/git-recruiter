@@ -75,6 +75,20 @@ def rest_payload(node: dict) -> tuple[dict, list[dict]]:
     return user, repos
 
 
+def is_readme_query(body: dict) -> bool:
+    return "query Readmes" in (body.get("query") or "")
+
+
+def readme_reply(body: dict, readmes: dict[str, str] | None = None) -> dict:
+    """GraphQL answer to the profile-README query: `readmes` maps login -> README text (others have none)."""
+    readmes = readmes or {}
+    data = {}
+    for key, login in (body.get("variables") or {}).items():
+        text = readmes.get(login)
+        data["u" + key[1:]] = {"a": {"text": text}, "b": None} if text is not None else None
+    return {"data": data}
+
+
 @pytest.fixture
 def node_factory():
     return user_node

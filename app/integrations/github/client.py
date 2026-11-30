@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import random
 import re
@@ -22,7 +24,7 @@ from typing import Any
 import httpx
 
 from app.integrations.github.parsing import rest_to_node
-from app.integrations.github.queries import PROFILES_QUERY, VIEWER_QUERY
+from app.integrations.github.queries import PROFILES_QUERY, VIEWER_QUERY, profile_readme_query
 
 log = logging.getLogger("devsource.github")
 
@@ -135,6 +137,7 @@ class GitHubClient:
         self._sleep = sleep or asyncio.sleep
         self._should_cancel = should_cancel or (lambda: False)
         self.request_count = 0
+        self.authenticated = bool(token)
 
     async def __aenter__(self) -> GitHubClient:
         return self
@@ -346,6 +349,36 @@ class GitHubClient:
         except GitHubNotFound:
             repos = []
         return rest_to_node(user, repos)
+
+    async def profile_readmes(self, logins: list[str]) -> dict[str, str | None]:
+        """The text of each user's profile README (repository <login>/<login>), None when they have none.
+        With a token: one GraphQL request for the whole list. Without: one REST request per user."""
+        logins = [x for x in logins if LOGIN_RE.fullmatch(x or "")]
+        if not logins:
+            return {}
+        if self.authenticated:
+            data = await self.graphql(profile_readme_query(len(logins)), {f"l{i}": x for i, x in enumerate(logins)})
+            out: dict[str, str | None] = {}
+            for i, login in enumerate(logins):
+                repo = data.get(f"u{i}") or {}
+                out[login] = ((repo.get("a") or {}).get("text") or (repo.get("b") or {}).get("text")) or None
+            return out
+        out = {}
+        for login in logins:
+            try:
+                body = await self.request_json("GET", f"/repos/{login}/{login}/readme")
+            except GitHubNotFound:
+                out[login] = None
+                continue
+            raw = body.get("content") or ""
+            if body.get("encoding") != "base64":
+                out[login] = raw or None
+                continue
+            try:
+                out[login] = base64.b64decode(raw).decode("utf-8", "replace")
+            except (ValueError, binascii.Error):
+                out[login] = None
+        return out
 
     async def get_user(self, login: str) -> dict | None:
         """Public account basics for a username, or None if no such user (organizations are skipped)."""

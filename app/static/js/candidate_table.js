@@ -9,6 +9,7 @@
   function verifLabel(meta) {
     if (!meta) return "";
     const src = { github_profile: "GitHub profile", github_bio: "GitHub bio", github_social: "GitHub social",
+      github_repo: "GitHub repository", github_readme: "GitHub profile README",
       candidate_provided: "Candidate-provided", manual: "Manual", provider: "Provider" }[meta.source] || meta.source;
     return `Source: ${src} · ${meta.verification}${meta.permission === "revoked" ? " · permission revoked" : ""}`;
   }
@@ -309,6 +310,24 @@
       highlight(id) {
         if (!table) return;
         table.getRows().forEach((r) => r.getElement().classList.toggle("row-active", r.getData().id === id));
+      },
+      async refreshRows() { // re-request the current page and wait for it (review queue)
+        if (!table) return;
+        try { await table.setPage(table.getPage() || 1); } catch (e) { /* page out of range: the caller steps back */ }
+        await this.loadStats();
+      },
+      async startReview() {
+        if (this.qualification !== "review") {
+          this.qualification = "review";
+          this.clearSelection();
+          await table.setData();
+          await this.loadStats();
+        }
+        const ids = this.rowIds();
+        if (!ids.length) { ds.toast("Nobody here needs review", "secondary"); return; }
+        const d = Alpine.store("drawer");
+        d.review = true;
+        d.show(ids[0], "overview", this);
       },
       async pageStep(dir) {
         const page = table.getPage(), max = table.getPageMax();

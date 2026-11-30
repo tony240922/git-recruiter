@@ -225,6 +225,8 @@
       id: null,
       tab: "overview",
       source: null, // the workspace that opened the drawer (provides row ids + paging)
+      review: false, // review queue: decide on each candidate with Q / X, skip with S
+      busy: false,
       show(id, tab, source, add) {
         this.id = id;
         if (tab) this.tab = tab;
@@ -241,6 +243,7 @@
       },
       close() {
         this.open = false;
+        this.review = false;
         if (this.source) this.source.highlight(null);
         setTimeout(() => window.dispatchEvent(new Event("ds-layout")), 230);
       },
@@ -263,6 +266,48 @@
       },
       next() { this.step(1); },
       prev() { this.step(-1); },
+
+      // ---------------- review queue
+      reviewLeft() {
+        const n = this.source && this.source.stats ? this.source.stats.review : null;
+        return n == null ? "" : `${n} left to review`;
+      },
+      async decide(decision) {
+        if (!this.id || this.busy) return;
+        this.busy = true;
+        const ids = this.ids();
+        const i = ids.indexOf(this.id);
+        const nextId = i >= 0 ? ids[i + 1] : undefined;
+        try {
+          await ds.api(`/api/candidates/${this.id}/review`, { method: "POST", json: { decision } });
+          ds.toast(decision === "qualified" ? "Marked as qualified" : "Marked as not a match", "success", { delay: 1200 });
+          await this.afterDecision(i, nextId);
+        } catch (e) { ds.toast(e.message, "danger"); }
+        this.busy = false;
+      },
+      async afterDecision(i, nextId) {
+        const src = this.source;
+        if (!src || !src.refreshRows) { this.load(); return; }
+        await src.refreshRows();
+        let ids = this.ids();
+        if (nextId !== undefined && ids.includes(nextId)) { this.id = nextId; this.load(); return; }
+        if (ids.includes(this.id)) { // the list is not filtered to "Needs review": the decided row stays, move past it
+          const j = ids.indexOf(this.id) + 1;
+          if (j < ids.length) { this.id = ids[j]; this.load(); return; }
+          if (await src.pageStep(1)) { ids = this.ids(); if (ids.length) { this.id = ids[0]; this.load(); return; } }
+          this.finishReview();
+          return;
+        }
+        if (!ids.length && (await src.pageStep(-1))) ids = this.ids(); // it was the last row of the last page
+        if (!ids.length) { this.finishReview(); return; }
+        this.id = ids[Math.min(Math.max(i, 0), ids.length - 1)];
+        this.load();
+      },
+      finishReview() {
+        const left = this.source && this.source.stats ? this.source.stats.review : 0;
+        ds.toast(left ? "End of the list" : "Review finished: nobody left to review", "success");
+        this.close();
+      },
       async refreshFromGitHub() {
         if (!this.id) return;
         ds.toast("Refreshing from GitHub...", "secondary", { delay: 1500 });
@@ -288,6 +333,13 @@
       if (e.key === "Escape" && !document.querySelector(".modal.show")) d.close();
       else if (!typing && e.altKey && e.key === "ArrowDown") { e.preventDefault(); d.next(); }
       else if (!typing && e.altKey && e.key === "ArrowUp") { e.preventDefault(); d.prev(); }
+      else if (d.review && !typing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === "q") { e.preventDefault(); d.decide("qualified"); }
+        else if (k === "x") { e.preventDefault(); d.decide("rejected"); }
+        else if (k === "s" || e.key === "ArrowRight") { e.preventDefault(); d.next(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); d.prev(); }
+      }
     });
   });
 })();

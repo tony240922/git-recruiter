@@ -11,7 +11,7 @@ from app.integrations.github.client import GitHubError
 from app.repositories import candidates as repo
 from app.repositories import lists as lists_repo
 from app.repositories.candidates import CandidateFilter
-from app.schemas import BulkAction, CandidatePatch
+from app.schemas import BulkAction, CandidatePatch, ReviewDecision
 from app.services import candidate_service as svc
 from app.services import resume_service
 from app.services.search_service import manager
@@ -67,6 +67,18 @@ def patch(candidate_id: int, body: CandidatePatch, db: Session = Depends(get_db)
         svc.update_recruitment(db, c, status=body.status, notes=body.notes, tags=body.tags)
         if body.is_saved is not None:
             svc.set_saved(db, c, body.is_saved)
+    except svc.ValidationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    db.commit()
+    return svc.to_row(c)
+
+
+@router.post("/{candidate_id}/review")
+def review(candidate_id: int, body: ReviewDecision, db: Session = Depends(get_db)):
+    """Manual review decision (the review queue): qualified, rejected, or clear (back to the automatic result)."""
+    c = _get_or_404(db, candidate_id)
+    try:
+        svc.review_decision(c, body.decision)
     except svc.ValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
     db.commit()

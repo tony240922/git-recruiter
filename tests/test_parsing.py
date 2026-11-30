@@ -110,3 +110,54 @@ def test_incomplete_profiles_are_detected():
     assert is_incomplete(user_node(2, topRepos={"nodes": [None, None]}))
     assert not is_incomplete(user_node(2))
     assert not is_incomplete(user_node(2, topRepos={"nodes": []}))  # no repositories at all is a real answer
+
+
+README = """# Hi, I'm Jane
+[![Resume](https://img.shields.io/badge/Resume-PDF-red)](https://jane.dev/Jane_Doe_Resume.pdf)
+[![LinkedIn](https://img.shields.io/badge/-LinkedIn-blue)](https://linkedin.com/in/jane)
+- [Resume Parser](https://github.com/jane/resume-parser), a tool I built
+- [opencv experiments](https://github.com/jane/opencv-play)
+![Resume](https://example.com/resume.png)
+<a href="https://drive.google.com/file/d/abc/view"><img src="https://img.shields.io/badge/-Resume-green" alt=""></a>
+"""
+
+
+def test_resume_links_in_a_profile_readme():
+    from app.integrations.github.parsing import resume_links_in_readme
+
+    assert resume_links_in_readme(README, "jane", "Jane Doe") == [
+        "https://jane.dev/Jane_Doe_Resume.pdf",  # a badge labelled Resume
+        "https://drive.google.com/file/d/abc/view",  # an HTML link whose badge says Resume
+    ]  # the resume *parser* project, the LinkedIn badge and a bare image are not resumes
+    assert resume_links_in_readme("📄 [My CV](./docs/cv.pdf)", "bob") == ["https://github.com/bob/bob/blob/HEAD/docs/cv.pdf"]
+    assert resume_links_in_readme("[Download résumé](https://x.io/r)", "bob") == ["https://x.io/r"]
+    assert resume_links_in_readme("[Portfolio & résumé](https://bob.github.io/)", "bob") == ["https://bob.github.io/"]
+    assert resume_links_in_readme("[Portfolio](https://bob.github.io/)", "bob") == []
+    assert resume_links_in_readme("Find it at https://bob.dev/cv/ or https://bob.dev/blog", "bob") == ["https://bob.dev/cv/"]
+    assert resume_links_in_readme("[resume]: https://bob.dev/r\nSee [my resume][resume]", "bob") == ["https://bob.dev/r"]
+    assert resume_links_in_readme("[Resume](mailto:bob@x.io) [CV](#cv)", "bob") == []
+    assert resume_links_in_readme(None, "bob") == [] and resume_links_in_readme("", "bob") == []
+
+
+def test_resume_repositories_are_recognised_strictly():
+    from app.integrations.github.parsing import resume_repos
+
+    def repo(name, description=None, homepage=None, owner="tk"):
+        return {"name": name, "url": f"https://github.com/{owner}/{name}", "description": description, "homepageUrl": homepage}
+
+    node = user_node(9, login="tk", topRepos={"nodes": [
+        repo("resume", homepage="https://tk.github.io/resume"), repo("tk-cv"), repo("cv-llm-goat"), repo("fruit_ninja_cv"),
+        repo("resume-parser"), repo("notes", "My resume and cover letters, in LaTeX"), repo("tool", "My resume builder"),
+    ]}, pinnedItems={"nodes": [repo("cv", owner="someone-else")]})
+    assert resume_repos(node) == [
+        ("https://tk.github.io/resume", "resume"),  # its website is the rendered resume
+        ("https://github.com/tk/tk-cv", "tk-cv"),
+        ("https://github.com/tk/notes", "notes"),
+    ]  # someone else's pinned "cv", computer-vision projects and resume tools are not their resume
+
+
+def test_resume_contacts_and_readme_state():
+    p = parse_profile(user_node(2, _readmeResumes=["https://dev2.example.com/cv.pdf"]))
+    assert ("resume_link", "https://dev2.example.com/cv.pdf", "github_readme") in kinds(p.contacts) and p.readme_checked
+    assert not parse_profile(user_node(2)).readme_checked
+    assert parse_profile(user_node(2, _readmeResumes=[])).readme_checked  # looked, nothing found

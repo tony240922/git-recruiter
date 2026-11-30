@@ -293,6 +293,8 @@ svg.lucide.i-xs { width: 12px; height: 12px; }
 .ds-drawer.open { transform: none; }
 .ds-drawer-head { height: var(--ds-topbar-h); display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--ds-border); flex-shrink: 0; }
 .ds-drawer-body { flex: 1; overflow: auto; }
+.ds-review-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--ds-border); background: var(--bs-warning-bg-subtle); flex-shrink: 0; }
+.ds-review-bar kbd { font-size: .7rem; padding: 0 .3rem; margin-left: 2px; background: rgba(0, 0, 0, .15); color: inherit; }
 .drawer-hero { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
 .avatar-lg { width: 52px; height: 52px; border-radius: 50%; background: var(--bs-secondary-bg); flex-shrink: 0; display: inline-block; }
 .nav-tabs-sm { border-bottom-color: var(--ds-border); }

@@ -22,7 +22,7 @@ from app.main import run_migrations  # noqa: E402
 from app.models import Candidate, SearchJob, SearchJobProfile, SearchJobResult  # noqa: E402
 from app.services import search_service  # noqa: E402
 from app.services.search_service import SearchParamsError, normalize_params, parse_seeds  # noqa: E402
-from tests.conftest import user_node  # noqa: E402
+from tests.conftest import is_readme_query, readme_reply, user_node  # noqa: E402
 
 # Who follows whom. 503 lives in India (rejected, so never explored); 508 has no location (needs review).
 GRAPH = {
@@ -62,7 +62,10 @@ def make_handler(log: dict, hook=None):
             items = [rest_user(n) for n in DIRECT_RESULTS] if int(req.url.params["page"]) == 1 else []
             return httpx.Response(200, json={"total_count": len(DIRECT_RESULTS), "items": items})
         if path == "/graphql":
-            ids = json.loads(req.content)["variables"]["ids"]
+            body = json.loads(req.content)
+            if is_readme_query(body):
+                return httpx.Response(200, json=readme_reply(body))
+            ids = body["variables"]["ids"]
             log["profiles"] += [int(i.replace("U_node", "")) for i in ids]
             return httpx.Response(200, json={"data": {"nodes": [node(int(i.replace("U_node", ""))) for i in ids]}})
         m = PATH_RE.match(path)

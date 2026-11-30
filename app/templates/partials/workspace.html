@@ -10,6 +10,10 @@
       <button type="button" :class="{ active: qualification === 'qualified' }" @click="setQualification('qualified')">Qualified <span class="cnt" x-text="stats.qualified"></span></button>
       <button type="button" :class="{ active: qualification === 'review' }" @click="setQualification('review')" title="Nothing failed, but the profile leaves something unknown">Needs review <span class="cnt cnt-warn" x-text="stats.review"></span></button>
     </div>
+    <button type="button" class="btn btn-sm btn-outline-warning" x-show="stats.review > 0" x-cloak @click="startReview()"
+            title="Go through the candidates that need review one at a time: Q = qualified, X = not a match, S = skip">
+      <i data-lucide="list-checks" class="i-sm"></i> Review one by one
+    </button>
 
     <div class="filter-chips" aria-label="Only candidates with">
       {% for key, icon, label, stat, always in [

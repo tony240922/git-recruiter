@@ -65,7 +65,7 @@ All child tables `ON DELETE CASCADE`; SQLite `foreign_keys=ON`.
 - Pages: `/`, `/saved`, `/history`, `/exports`, `/settings`
 - HTMX partials: `/partials/candidates/{id}/drawer` + POST actions (recruitment, dnc, events, contacts, resume, resume-link, save, lists, review)
 - Search: `POST /api/search/start` (mode direct|network|hybrid, seeds, max_depth, neighbors_limit, auto_seeds, request_budget, review_unknown; invalid → 422), `POST /api/search/{id}/pause|resume|cancel`, `DELETE /api/search/{id}`, `GET /api/search/status`, `GET /api/search/events` (SSE), presets CRUD
-- Candidates: `GET /api/candidates` (paging/sort/filter for Tabulator, incl. `qualification=qualified|review|rejected`), `/stats`, `/ids`, `/duplicates`, `GET|PATCH|DELETE /{id}`, `POST /bulk`, `POST /{id}/refresh`, `GET /{id}/resume`, `GET /{id}/resumes/{rid}/file`
+- Candidates: `GET /api/candidates` (paging/sort/filter for Tabulator, incl. `qualification=qualified|review|rejected`), `/stats`, `/ids`, `/duplicates`, `GET|PATCH|DELETE /{id}`, `POST /bulk`, `POST /{id}/review`, `POST /{id}/refresh`, `GET /{id}/resume`, `GET /{id}/resumes/{rid}/file`
 - Lists: `GET|POST /api/lists`, `PATCH|DELETE /api/lists/{id}`
 - Exports: `POST /api/exports`, `GET /api/exports`, `/columns`, `/{id}/download`, `POST /open-folder`
 - System: `/api/health`, `GET|PUT /api/preferences`, `PUT /api/settings/token|runtime`, `/api/github/check|rate-limit`, `POST /api/data/retention|delete-all`, `POST /api/system/shutdown` (one-time key)
@@ -79,7 +79,7 @@ Based on how GitHub profiles are typically filled in; actual rates vary by searc
 | Professional email | Low–moderate (only if the user made their email public or wrote it in the bio) | Profile / bio |
 | LinkedIn | Low–moderate | GitHub social accounts, website, bio |
 | Website | Moderate | Profile |
-| Resume | Low (rarely linked) | Public resume/CV links; otherwise candidate-provided uploads |
+| Resume | Low (rarely linked) | Public resume/CV links (website, bio, resume/cv repository, profile README); otherwise candidate-provided uploads |
 | Phone | Effectively none from GitHub — by design | Candidate-provided / manual only |
 
 The UI is built around this reality: availability stats and one-click filters make it fast to focus on reachable candidates.
@@ -105,6 +105,6 @@ per-candidate deletion and delete-all. Data at rest: keep `data\` on a BitLocker
 - Role/keyword matching is heuristic (bio, company, repo names/descriptions/topics).
 - Location is free text; normalization is best-effort. No location, or an unrecognized one ("Remote", "Earth") → *unknown* → Needs review. A named other country, Canadian province (or code like "ON") or major foreign city → fail. US detection runs first, so a foreign place spelled like a US state or code ("Tbilisi, Georgia", "Berlin, DE") counts as US; names common in both (Cambridge, Victoria) stay unknown.
 - Network search reads the first N entries of each followers/following list in GitHub's order (not ranked); hubs with huge follower counts are sampled, not exhausted.
-- When a resumed job re-reads the page it was on, the profiles already seen on that page count as duplicates (no profile is evaluated twice).
+- Resume links are rare on GitHub (about 1-2% of candidates): only public links clearly labelled resume / CV are recorded (website, bio, a repository named resume / cv, the profile README); the documents are never downloaded.
 - A request budget stop ends the job as completed; raise the budget and start a new search to go further.
 - One search at a time.

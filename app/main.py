@@ -29,14 +29,44 @@ CSP = (
 )
 
 
-def run_migrations() -> None:
-    from alembic import command
+def alembic_config():
     from alembic.config import Config
 
     cfg = Config(str(BASE_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BASE_DIR / "migrations"))
     cfg.set_main_option("sqlalchemy.url", get_settings().database_url)
+    return cfg
+
+
+def run_migrations() -> None:
+    from alembic import command
+
+    cfg = alembic_config()
+    backup_before_upgrade(cfg)
     command.upgrade(cfg, "head")
+
+
+def backup_before_upgrade(cfg) -> None:
+    """Copy the database before a schema upgrade changes it (never on a brand-new database)."""
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+
+    from app.services.backup_service import create_backup
+
+    if not get_settings().database_path.exists():
+        return
+    engine = create_engine(get_settings().database_url)
+    try:
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+    finally:
+        engine.dispose()
+    if current and current != ScriptDirectory.from_config(cfg).get_current_head():
+        try:
+            create_backup("upgrade")
+        except Exception:  # a failed backup is logged; it must not stop the app from starting
+            log.exception("Backup before the database upgrade failed")
 
 
 @asynccontextmanager
@@ -48,12 +78,17 @@ async def lifespan(app: FastAPI):
 
     from app.database import session_scope
     from app.repositories import jobs as job_repo
+    from app.services.backup_service import auto_backup
     from app.services.retention_service import apply_retention
 
     with session_scope() as db:
         n = job_repo.mark_interrupted(db)
     if n:
         log.info("Marked %s unfinished search job(s) as interrupted", n)
+    try:
+        auto_backup()  # before retention, which may delete old candidates
+    except Exception:
+        log.exception("Automatic backup failed")
     try:
         apply_retention()
     except Exception:  # retention must never block startup

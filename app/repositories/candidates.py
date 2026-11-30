@@ -20,10 +20,10 @@ from app.models import (
 )
 from app.services.location import normalize_location
 
-GITHUB_SOURCES = ("github_profile", "github_bio", "github_social")
+GITHUB_SOURCES = ("github_profile", "github_bio", "github_social", "github_repo", "github_readme")
 QUALIFICATION_FILTERS = ("qualified", "review", "rejected")
 SOURCE_PRIORITY = {"candidate_provided": 0, "manual": 1, "provider": 2, "github_profile": 3,
-                   "github_social": 4, "github_bio": 5}  # fmt: skip
+                   "github_social": 4, "github_bio": 5, "github_readme": 6, "github_repo": 7}  # fmt: skip
 
 SORTABLE = {
     "name": func.lower(func.coalesce(Candidate.name, Candidate.login)),
@@ -285,9 +285,11 @@ def upsert_profile(db: Session, p: ProfileData) -> int:
                     created_at=now, updated_at=now)  # fmt: skip
             .on_conflict_do_nothing(index_elements=["candidate_id", "kind", "value"])
         )
+    # README links are only complete when this fetch read the README; otherwise keep the ones found before
+    synced = GITHUB_SOURCES if p.readme_checked else tuple(s for s in GITHUB_SOURCES if s != "github_readme")
     existing = db.scalars(
         select(CandidateContact).where(
-            CandidateContact.candidate_id == candidate_id, CandidateContact.source.in_(GITHUB_SOURCES)
+            CandidateContact.candidate_id == candidate_id, CandidateContact.source.in_(synced)
         )
     )
     for ct in existing:

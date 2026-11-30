@@ -8,7 +8,10 @@ Contact policy (enforced here, at the only place GitHub data becomes contact dat
     wrote in their public bio. Never commit-history emails, never guessed addresses.
   * phone: never extracted automatically. Phones are candidate-provided / manual only.
   * LinkedIn: from GitHub social accounts, website field or bio link.
-  * resume: only a public link that is clearly labelled as a resume/CV.
+  * resume: only a public link that is clearly labelled as a resume/CV: in the website field or bio,
+    a repository of theirs named "resume" / "cv", or a link labelled Resume / CV in their public profile
+    README (github.com/<login>/<login>, read by the search as `_readmeResumes`). Links are recorded,
+    the documents are never downloaded.
   * portfolio: the profile's website (or a personal link in the bio, or their <login>.github.io page)
     plus the projects they pinned on GitHub. Links are recorded, never fetched.
 """
@@ -18,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
 URL_RE = re.compile(r"https?://[^\s<>\"')]+", re.IGNORECASE)
@@ -32,6 +35,24 @@ SOCIAL_HOSTS = (
     "reddit.com", "stackoverflow.com", "kaggle.com", "leetcode.com",
 )  # fmt: skip
 MAX_PORTFOLIO_PROJECTS = 6
+
+# Resume / CV detection. A label (or repository / file name) counts only when, apart from filler words and
+# the person's own name, it says nothing but "resume" / "CV": "My Resume", "Download CV", "CV (PDF)" do;
+# "Resume Parser", "cv-llm-goat" and "fruit_ninja_cv" do not.
+RESUME_WORDS = {"resume", "résumé", "cv", "curriculum", "vitae", "curriculumvitae"}
+RESUME_FILLER = {
+    "my", "personal", "online", "latest", "current", "full", "updated", "official", "public", "the", "a", "and",
+    "of", "me", "here", "download", "view", "see", "read", "check", "out", "open", "get", "click", "link", "pdf",
+    "doc", "docx", "md", "html", "latex", "tex", "web", "site", "website", "page", "github", "io", "english", "en",
+    "portfolio",  # "Portfolio & résumé" (the word resume / CV must still be there)
+}  # fmt: skip
+RESUME_DESC_RE = re.compile(
+    r"^\W*(?:my|personal)\s+(?:own\s+)?(?:resume|résumé|cv|curriculum vitae)\b"
+    r"(?!\s*(?:parser|builder|generator|template|maker|analy|screen|match|scor|review))", re.IGNORECASE)
+MD_LINK_RE = re.compile(r"(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+MD_REF_RE = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*<?(\S+?)>?(?:\s+[\"'(].*)?$", re.MULTILINE)
+HTML_A_RE = re.compile(r"<a\s[^>]*?href\s*=\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a\s*>", re.IGNORECASE | re.DOTALL)
+MAX_RESUME_LINKS = 3
 
 
 @dataclass
@@ -84,6 +105,8 @@ class ProfileData:
     portfolio_url: str | None = None
     portfolio_projects: list[dict] = field(default_factory=list)
     portfolio_source: str | None = None  # pinned (chosen by the developer) | top (their best-starred repos)
+    # True when the profile README was searched for a resume link (its links are then complete)
+    readme_checked: bool = False
 
 
 def parse_dt(value: str | None) -> datetime | None:
@@ -156,7 +179,99 @@ def extract_contacts(node: dict) -> list[ContactData]:
                 "Public link labelled as resume/CV")
         elif url == website:
             add("website", url, "github_profile", "published", "Website field on GitHub profile")
+
+    for url in node.get("_readmeResumes") or []:
+        add("resume_link", url, "github_readme", "unverified", "Labelled resume/CV in their GitHub profile README")
+    for url, repo_name in resume_repos(node):
+        add("resume_link", url, "github_repo", "unverified", f"Their public GitHub repository '{repo_name}'")
     return contacts
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9éè]+", text.lower()) if w and not w.isdigit()]
+
+
+def _own_words(login: str, name: str | None = None) -> set[str]:
+    return {login.lower(), *_words(login), *_words(name or "")}
+
+
+def _says_resume(text: str, own: set[str] = frozenset()) -> bool:
+    """True when the text is only a resume / CV label (plus filler words and the person's own name)."""
+    words = [w for w in _words(text) if w not in RESUME_FILLER and w not in own]
+    return bool(words) and set(words) <= RESUME_WORDS
+
+
+def resume_repos(node: dict) -> list[tuple[str, str]]:
+    """(link, repository name) for the person's own repositories that hold their resume: named "resume",
+    "cv", "<login>-cv" etc., or described as "My resume ...". The link is the repository's website (often
+    the rendered resume) when it has one."""
+    login = (node.get("login") or "").lower()
+    own = _own_words(login, node.get("name"))
+    listed = ((node.get("pinnedItems") or {}).get("nodes") or []) + ((node.get("topRepos") or {}).get("nodes") or [])
+    repos = [r for r in listed if r and r.get("name") and r.get("url")]
+    out: list[tuple[str, str]] = []
+    for r in repos:
+        url = r["url"]
+        if f"github.com/{login}/" not in url.lower():  # a pinned repository can belong to someone else
+            continue
+        if _says_resume(r["name"], own) or RESUME_DESC_RE.search(r.get("description") or ""):
+            link = normalize_url(r.get("homepageUrl")) or url
+            if all(link != x for x, _ in out):
+                out.append((link, r["name"]))
+    return out[:MAX_RESUME_LINKS]
+
+
+def _label_text(label: str) -> str:
+    """The readable text of a link label: text, image alt / title texts and the text of shields.io badges."""
+    parts = re.findall(r"\b(?:alt|title)\s*=\s*[\"']([^\"']*)", label, re.IGNORECASE)
+    for badge in re.findall(r"img\.shields\.io/badge/([^?)\"'\s]+)", label, re.IGNORECASE):
+        segs = unquote(badge).replace("_", " ").split("-")
+        parts.append(" ".join(segs[:-1] if len(segs) > 1 else segs))  # label-message-color: drop the color
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r" \1 ", label)  # markdown image: keep its alt text
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    return " ".join([text, *parts])
+
+
+def _resume_file(url: str, own: set[str]) -> bool:
+    """A link whose last path part names a resume: /resume, /cv, Jane_Doe_CV.pdf, resume-2025.pdf."""
+    last = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
+    return _says_resume(re.sub(r"\.(pdf|docx?|html?|md)$", "", last, flags=re.IGNORECASE), own)
+
+
+def resume_links_in_readme(text: str | None, login: str, name: str | None = None) -> list[str]:
+    """Links labelled resume / CV in a profile README (markdown or HTML), or links to a resume file.
+    Relative links point into the README's own repository (github.com/<login>/<login>)."""
+    if not text:
+        return []
+    text = text[:100_000]
+    own = _own_words(login, name)
+    base = f"https://github.com/{login}/{login}/blob/HEAD/"
+    found: list[tuple[str, str]] = []  # (target, label)
+    for m in MD_LINK_RE.finditer(text):
+        if not m.group(1):  # ![...](...) is an image, not a link
+            found.append((m.group(3), m.group(2)))
+    found += [(m.group(1), m.group(2)) for m in HTML_A_RE.finditer(text)]
+    found += [(m.group(2), m.group(1)) for m in MD_REF_RE.finditer(text)]
+    rest = HTML_A_RE.sub(" ", MD_LINK_RE.sub(" ", text))
+    found += [(u, "") for u in URL_RE.findall(rest)]
+
+    links: list[str] = []
+    for target, label in found:
+        target = target.strip()
+        if not target or target.startswith(("#", "mailto:", "javascript:", "tel:", "data:")):
+            continue
+        if re.match(r"^https?://", target, re.IGNORECASE):
+            url = normalize_url(target)
+        elif re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+            continue  # another scheme
+        else:
+            url = urljoin(base, target.lstrip("./"))
+        if not url or re.search(r"\.(svg|png|jpe?g|gif|webp)(\?|$)|img\.shields\.io", url, re.IGNORECASE):
+            continue
+        if (_says_resume(_label_text(label), own) or _resume_file(url, own)) and url not in links:
+            links.append(url)
+    return links[:MAX_RESUME_LINKS]
 
 
 def is_incomplete(node: dict | None) -> bool:
@@ -285,6 +400,7 @@ def parse_profile(node: dict) -> ProfileData | None:
         portfolio_url=portfolio_url,
         portfolio_projects=projects,
         portfolio_source=projects_source,
+        readme_checked="_readmeResumes" in node,
     )
 
 
