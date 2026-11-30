@@ -64,7 +64,7 @@ class Settings(BaseModel):
 
     # Hard limits (not user-editable at runtime)
     resume_max_bytes: int = 10 * 1024 * 1024
-    graphql_batch_size: int = 20
+    graphql_batch_size: int = 10  # 20 made GitHub time out (502) on most batches with the full profile query
     search_page_size: int = 100
 
     @property

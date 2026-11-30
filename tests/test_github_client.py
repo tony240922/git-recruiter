@@ -204,3 +204,14 @@ async def test_repo_contributors_skips_bots_and_handles_empty_repos():
         assert await gh.repo_contributors("acme", "proj") == [{"id": 1, "node_id": "A", "login": "ann"}]
         assert await gh.repo_contributors("acme", "empty") == []  # 204 No Content, not retried
         assert await gh.repo_contributors("acme", "bad name") == []
+
+
+async def test_status_499_is_retried():
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(499) if calls["n"] == 1 else httpx.Response(200, json={"total_count": 0, "items": []})
+    async with client_with(handler) as gh:
+        await gh.search_users("q")
+    assert calls["n"] == 2

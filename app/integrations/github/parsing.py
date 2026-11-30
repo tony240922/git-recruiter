@@ -137,6 +137,8 @@ def extract_contacts(node: dict) -> list[ContactData]:
     website = normalize_url(node.get("websiteUrl"))
     social = ((node.get("socialAccounts") or {}).get("nodes")) or []
     for acc in social:
+        if not acc:  # GitHub can return null entries in a list
+            continue
         url = normalize_url(acc.get("url"))
         if not url:
             continue
@@ -155,6 +157,13 @@ def extract_contacts(node: dict) -> list[ContactData]:
         elif url == website:
             add("website", url, "github_profile", "published", "Website field on GitHub profile")
     return contacts
+
+
+def is_incomplete(node: dict | None) -> bool:
+    """GitHub sometimes answers under load with null entries where a profile's repositories should be.
+    Such a profile must be fetched again, not judged (its language would look unknown) or cached."""
+    repos = ((node or {}).get("topRepos") or {}).get("nodes") or []
+    return any(r is None for r in repos)
 
 
 def is_portfolio_link(url: str | None) -> bool:

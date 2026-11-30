@@ -38,7 +38,7 @@ from app.integrations.github.client import (
     GitHubError,
     GitHubServerError,
 )
-from app.integrations.github.parsing import ProfileData, parse_profile
+from app.integrations.github.parsing import ProfileData, is_incomplete, parse_profile
 from app.integrations.github.search_query import (
     SEARCH_RESULT_CAP,
     Shard,
@@ -718,12 +718,18 @@ class SearchJobManager:
         nodes = {**cached, **{n["databaseId"]: n for n in fetched_nodes if n.get("databaseId") is not None}}
         evaluated: list[tuple[Found, ProfileData | None, Qualification | None]] = []
         for f in found:
-            prof = parse_profile(nodes[f.github_id]) if f.github_id in nodes else None
+            try:
+                prof = parse_profile(nodes[f.github_id]) if f.github_id in nodes else None
+                q = qualify(prof, run.criteria) if prof else None
+            except Exception as exc:  # one malformed profile must never stop the search
+                log.exception("Could not read the profile of @%s", f.login)
+                self._record_error(f"Skipped @{f.login}: its GitHub profile could not be read ({exc})")
+                prof, q = None, None
             if prof is None:
                 evaluated.append((f, None, None))
                 continue
             self.progress.processed += 1
-            evaluated.append((f, prof, qualify(prof, run.criteria)))
+            evaluated.append((f, prof, q))
 
         counts = await asyncio.to_thread(self._persist, fetched_nodes, evaluated, run, nodes)
         self.progress.matched += counts["qualified"]
@@ -735,7 +741,8 @@ class SearchJobManager:
             self.progress.message = f"Saved {archived['rows']} profiles to Excel and cleared the profile store"
 
     async def _fetch_graphql(self, run: _Run, node_ids: list[str]) -> list[dict]:
-        """With a token: profiles in batched GraphQL requests (~20 per request)."""
+        """With a token: profiles in batched GraphQL requests. Profiles GitHub returned incomplete (null
+        repositories, which happens under load) are fetched once more in small batches."""
         batch_size = get_settings().graphql_batch_size
 
         async def fetch(batch: list[str]) -> list[dict]:
@@ -749,8 +756,14 @@ class SearchJobManager:
                     self.last_rate = run.gh.rate.to_dict()
 
         batches = [node_ids[i : i + batch_size] for i in range(0, len(node_ids), batch_size)]
-        results = await asyncio.gather(*(fetch(b) for b in batches))
-        return [n for batch in results for n in batch]
+        nodes = [n for batch in await asyncio.gather(*(fetch(b) for b in batches)) for n in batch]
+        incomplete = [n["id"] for n in nodes if is_incomplete(n) and n.get("id")]
+        if incomplete:
+            log.info("Re-fetching %s profile(s) GitHub returned incomplete", len(incomplete))
+            small = [incomplete[i : i + MIN_SPLIT_BATCH] for i in range(0, len(incomplete), MIN_SPLIT_BATCH)]
+            again = {n["id"]: n for b in await asyncio.gather(*(fetch(s) for s in small)) for n in b if n.get("id")}
+            nodes = [again.get(n.get("id"), n) if is_incomplete(n) else n for n in nodes]
+        return nodes
 
     async def _fetch_rest(self, run: _Run, logins: list[str]) -> list[dict]:
         """Without a token: one profile at a time over the public REST API (2 requests each)."""
@@ -805,7 +818,8 @@ class SearchJobManager:
                     ProfileCache.activity_days == activity_days,
                 )
             ).all()
-            return {r.github_id: r.payload for r in rows}
+            # incomplete answers cached before this check existed are fetched again
+            return {r.github_id: r.payload for r in rows if not is_incomplete(r.payload)}
 
     def _persist(self, fetched_nodes: list[dict], evaluated: list, run: _Run, nodes: dict[int, dict]) -> dict:
         """Save every fetched profile; store qualified (up to the maximum) and review candidates; record statuses."""
@@ -819,7 +833,7 @@ class SearchJobManager:
             if run.cache_days > 0:
                 now = utcnow()
                 for node in fetched_nodes:
-                    if not node.get("id"):
+                    if not node.get("id") or is_incomplete(node):  # an incomplete answer is never cached
                         continue
                     row = db.get(ProfileCache, node["id"])
                     if row:

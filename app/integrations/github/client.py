@@ -225,7 +225,7 @@ class GitHubClient:
                     continue
                 raise GitHubError(f"GitHub returned 403: {self._message(resp)}")
 
-            if resp.status_code >= 500:
+            if resp.status_code >= 500 or resp.status_code == 499:  # 499: GitHub gave up on a slow request
                 attempt += 1
                 if attempt > retries:
                     raise GitHubServerError(f"GitHub server error {resp.status_code}")

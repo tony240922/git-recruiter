@@ -93,3 +93,20 @@ def test_rest_profile_matches_the_graphql_one_where_rest_has_the_data():
     assert {c.kind for c in p.contacts} == {"email", "website"}  # social accounts (LinkedIn) need a token
     assert [r.name for r in p.repositories] == ["api2"]  # forks are not their work
     assert not p.contributions_known and p.recent_contributions == 0
+
+
+def test_null_entries_from_github_do_not_crash_parsing():
+    # GitHub can return null list entries (seen live: socialAccounts and, under load, every repository)
+    node = user_node(2, socialAccounts={"nodes": [None, {"provider": "LINKEDIN", "url": "https://linkedin.com/in/x"}]},
+                     topRepos={"nodes": [None, None]}, pinnedItems={"nodes": [None]})
+    p = parse_profile(node)
+    assert p is not None and ("linkedin", "https://linkedin.com/in/x", "github_social") in kinds(p.contacts)
+    assert p.repositories == []
+
+
+def test_incomplete_profiles_are_detected():
+    from app.integrations.github.parsing import is_incomplete
+
+    assert is_incomplete(user_node(2, topRepos={"nodes": [None, None]}))
+    assert not is_incomplete(user_node(2))
+    assert not is_incomplete(user_node(2, topRepos={"nodes": []}))  # no repositories at all is a real answer

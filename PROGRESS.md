@@ -1,5 +1,20 @@
 # PROGRESS.md
 
+## 2026-11-30 — Search #25 crash; incomplete GitHub answers
+
+- **Crash**: search #25 stopped at 80/100 with `'NoneType' object has no attribute 'get'`: GitHub returned a `null`
+  entry in a profile's social accounts. `extract_contacts` now skips null entries, and every profile is parsed and
+  qualified in isolation: one unreadable profile is recorded as a job error and skipped, never stops the search.
+- **Incomplete answers**: under load (the same run had a 502 on most 20-profile batches) GitHub returned profiles whose
+  repositories were all `null`. They were accepted and cached, so languages / skills / activity were empty and many
+  people landed in "Needs review" (language unknown). Now `parsing.is_incomplete` detects them: they are fetched again
+  in batches of 5, never cached, and incomplete cache entries are ignored.
+- GraphQL batch size 20 → 10 (fewer 502s); GitHub's 499 status is retried like a 5xx.
+- **Repair**: 127 affected candidates re-fetched (26 requests) and re-qualified with their search's criteria: 94 now
+  qualified, 16 review, 17 not a match; manual decisions kept. Search #25's 180 results now show 147 qualified /
+  27 review (was 82 / 98); its own progress counter still says 80 / 100 until it is resumed.
+- Tests: 105 pass (null entries, incomplete answers re-fetched and not cached, unreadable profile skipped, 499 retried).
+
 ## 2026-11-30 — Phone numbers, match score, repository seeds, only new people
 
 - **Phone** is a first-class item, within the contact policy (never taken from GitHub): a visible Phone column with

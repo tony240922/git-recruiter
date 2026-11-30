@@ -148,8 +148,9 @@ async def test_works_without_a_token_over_the_public_rest_api(mocked_github, mon
 US_DEVS = TOTAL - len(range(0, TOTAL, 3))
 
 
-async def test_heavy_profile_batch_is_split_not_lost(mocked_github):
-    # GitHub times out (502) on the 20-profile batch but answers smaller ones
+async def test_heavy_profile_batch_is_split_not_lost(mocked_github, monkeypatch):
+    # GitHub times out (502) on a 20-profile batch but answers smaller ones
+    monkeypatch.setattr(get_settings(), "graphql_batch_size", 20)
     mocked_github["graphql_fail"] = lambda ids: httpx.Response(502) if len(ids) > 10 else None
     mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
     with session_scope() as db:
@@ -205,3 +206,38 @@ async def test_only_new_people_skips_existing_candidates(mocked_github):
         job = db.get(SearchJob, job_id)
         assert job.status == "completed" and job.matched == 0
     assert mgr.progress.known == TOTAL - len(range(0, TOTAL, 3))
+
+
+async def test_incomplete_answers_are_fetched_again_and_never_cached(mocked_github):
+    # under load GitHub sometimes returns null repositories: the first answer for dev1..dev29 is incomplete
+    answered = set()
+
+    def incomplete_once(ids):
+        if any(i in answered for i in ids):
+            return None
+        answered.update(ids)
+        nodes = [dev_node(int(i.replace("U_node", ""))) | {"topRepos": {"nodes": [None]}} for i in ids]
+        return httpx.Response(200, json={"data": {"nodes": nodes}})
+    mocked_github["graphql_fail"] = incomplete_once
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed" and job.matched == TOTAL - len(range(0, TOTAL, 3))
+        assert job.review == 0  # nobody wrongly left with an "unknown" language
+        c = db.scalars(select(Candidate).where(Candidate.login == "dev2")).one()
+        assert c.languages == ["Python", "Shell"]
+
+
+async def test_one_unreadable_profile_does_not_stop_the_search(mocked_github, monkeypatch):
+    real = search_service.parse_profile
+
+    def flaky(node):
+        if node.get("login") == "dev4":
+            raise ValueError("unexpected shape")
+        return real(node)
+    monkeypatch.setattr(search_service, "parse_profile", flaky)
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed" and job.matched == TOTAL - len(range(0, TOTAL, 3)) - 1
+        assert any("@dev4" in e["message"] for e in job.error_log)
