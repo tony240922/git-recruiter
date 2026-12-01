@@ -45,3 +45,25 @@ def test_name_is_matched_against_the_profile_name():
     assert build_user_query(Shard("Texas"), "Python", name="Jack Doan") == 'type:user "Jack Doan" in:name location:Texas language:Python'
     assert build_user_query(Shard(""), None, name="Martin") == "type:user Martin in:name"
     assert "in:name" not in build_user_query(Shard(""), None, name="  ")
+
+
+def test_filters_a_person_can_loosen():
+    from app.integrations.github.search_query import narrowing_filters
+
+    p = {"name": " henry ", "min_followers": 100, "min_repos": 100, "language": "Python", "region": "", "country": "US"}
+    assert narrowing_filters(p, "United States") == [
+        ("name", 'Name "henry"'), ("min_followers", "Min followers 100"), ("min_repos", "Min public repos 100"),
+        ("language", "Language Python"), ("country", "Location United States")]
+    assert narrowing_filters({"language": "Any", "region": "Austin"}, "United States") == [("region", "Location Austin")]
+    assert narrowing_filters({}, None) == []
+
+
+def test_empty_search_message_names_the_filter_to_loosen():
+    from app.integrations.github.search_query import empty_search_message, max_created_for
+
+    msg = empty_search_message([('Name "henry"', 0), ("Min followers 100", 2), ("Min public repos 100", 0)], "United States")
+    assert msg.startswith("No GitHub user matches all your filters. Loosen Min followers 100 first")
+    assert "without Min followers 100: 2" in msg and "Min public repos" not in msg  # zero counts are not listed
+    assert "even with any one of them left out" in empty_search_message([("Min followers 100", 0)], "United States")
+    assert "Check the spelling" in empty_search_message([], "Austn")
+    assert max_created_for(2, date(2026, 11, 30)) == "2024-11-30" and max_created_for(0) is None

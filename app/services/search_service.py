@@ -25,7 +25,7 @@ import math
 import re
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 
 from sqlalchemy import delete, select
 
@@ -44,7 +44,10 @@ from app.integrations.github.search_query import (
     SEARCH_RESULT_CAP,
     Shard,
     build_user_query,
+    empty_search_message,
     initial_shards,
+    max_created_for,
+    narrowing_filters,
     split_shard,
 )
 from app.models import JOB_RESUMABLE, ProfileCache, utcnow
@@ -53,7 +56,7 @@ from app.repositories import jobs as job_repo
 from app.repositories import preferences as prefs_repo
 from app.repositories import profiles as profile_repo
 from app.services.location import search_terms_for
-from app.services.matching import QUALIFIED, REVIEW, Criteria, Qualification, qualify
+from app.services.matching import QUALIFIED, REVIEW, Criteria, Qualification, no_match_message, qualify
 from app.services.profile_archive import archive_if_over_limit
 
 log = logging.getLogger("devsource.search")
@@ -141,6 +144,7 @@ class Progress:
     rejected: int = 0
     duplicates: int = 0
     known: int = 0  # already candidates, skipped because of "only new people"
+    fail_counts: dict = field(default_factory=dict)  # criterion -> rejected profiles that failed it (this run)
     errors: int = 0
     cache_hits: int = 0
     api_requests: int = 0
@@ -492,9 +496,18 @@ class SearchJobManager:
                         await self._network_phase(run, ck)
                     ck["phase"] = ck.get("phase", 0) + 1
                     self._save_checkpoint(ck)
+                p = self.progress
+                empty = None
+                if p.discovered == 0 and any(kind == "direct" for kind, _ in phases):
+                    empty = await self._explain_empty(run)  # say which filter to loosen, not just "complete"
 
+            p = self.progress
             if self._target_reached():
-                self._finish("completed", f"Reached the maximum of {self.progress.max_results} qualified candidates")
+                self._finish("completed", f"Reached the maximum of {p.max_results} qualified candidates")
+            elif empty:
+                self._finish("completed", empty)
+            elif p.matched == 0 and p.review == 0 and (p.processed or p.known):
+                self._finish("completed", no_match_message(p.processed, p.fail_counts, p.known))
             else:
                 self._finish("completed", "Search complete - no more profiles within the configured limits")
         except JobStop as stop:
@@ -538,9 +551,7 @@ class SearchJobManager:
             terms = search_terms_for(country, params.get("region"))
             d.update(shards=[s.to_dict() for s in initial_shards(terms)], shard_index=0, page=1)
         shards: list[dict] = d["shards"]
-        max_created = None
-        if params.get("min_account_years"):
-            max_created = (date.today() - timedelta(days=365 * params["min_account_years"])).isoformat()
+        max_created = max_created_for(params.get("min_account_years"))
         self.progress.shard_total = len(shards)
 
         while d["shard_index"] < len(shards) and self.progress.matched < cap:
@@ -585,6 +596,42 @@ class SearchJobManager:
                 d["page"] = page + 1
             self._save_checkpoint(ck)
         self.progress.current_query = None
+
+    async def _explain_empty(self, run: _Run) -> str:
+        """GitHub returned nobody: ask it how many people match with each filter left out (one search request
+        each, on the broadest location term), so the message can say which filter to loosen."""
+        p = run.params
+        country = None if p.get("country") == "ANY" else p.get("country")
+        location = search_terms_for(country, p.get("region"))[0] or None
+        country_wide = search_terms_for(country, None)[0] or None
+        base = {"location": location, "language": p.get("language"), "min_followers": p.get("min_followers"),
+                "min_repos": p.get("min_repos"), "max_created": max_created_for(p.get("min_account_years")),
+                "name": p.get("name")}  # fmt: skip
+        self.progress.message = "Nobody found: checking which filter is too narrow"
+        counts: list[tuple[str, int]] = []
+        for key, label in narrowing_filters(p, country_wide):
+            q = dict(base)
+            if key == "region":
+                q["location"] = country_wide
+            elif key == "country":
+                q["location"] = None
+            elif key == "min_account_years":
+                q["max_created"] = None
+            else:
+                q[key] = None
+            query = build_user_query(Shard(q["location"] or ""), q["language"], q["min_followers"], q["min_repos"],
+                                     q["max_created"], name=q["name"])  # fmt: skip
+            try:
+                res = await run.gh.search_users(query, page=1, per_page=1)
+            except (GitHubAuthError, GitHubCancelled):
+                raise
+            except GitHubError as exc:
+                log.info("Could not check the filters of an empty search: %s", exc)
+                return "GitHub found no users matching these filters. Loosen some of them and search again."
+            finally:
+                self._sync(run.gh)
+            counts.append((label, int(res.get("total_count") or 0)))
+        return empty_search_message(counts, location)
 
     # ------------------------------------------------------------ network search
     async def _network_phase(self, run: _Run, ck: dict) -> None:
@@ -953,6 +1000,8 @@ class SearchJobManager:
                         review_room -= 1
                 else:
                     counts["rejected"] += 1
+                    for crit in q.failed:
+                        p.fail_counts[crit] = p.fail_counts.get(crit, 0) + 1
             job_repo.set_profile_statuses(db, job_id, statuses)
         return counts
 

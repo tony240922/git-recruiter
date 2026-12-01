@@ -107,3 +107,12 @@ def test_match_score_ranks_strong_reachable_profiles_higher():
     # the score only ranks; it never rejects anyone
     assert weak.outcome == QUALIFIED
     assert parse_profile(user_node(2))  # sanity: the same nodes parse
+
+
+def test_no_match_message_lists_the_most_failed_criteria():
+    from app.services.matching import no_match_message
+
+    msg = no_match_message(40, {"location": 30, "activity": 12, "language": 2, "followers": 1})
+    assert msg == ("Checked 40 profiles; none qualified. Most often not met: Location (30), Recent public activity (12), "
+                   "Language (2). Loosen those filters.")
+    assert "already one of your candidates" in no_match_message(5, {}, known=5)

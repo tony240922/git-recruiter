@@ -168,7 +168,7 @@ svg.lucide.i-xs { width: 12px; height: 12px; }
 .ps-bar { width: 140px; height: 6px; border-radius: 999px; }
 .ps-review { color: var(--ds-warn); }
 .ps-wait { color: var(--ds-warn); }
-.ps-msg { color: var(--bs-secondary-color); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-msg { color: var(--bs-secondary-color); margin-top: 3px; overflow-wrap: anywhere; }  /* wraps: "nobody found" explains which filter to loosen */
 .ps-details { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--ds-border); color: var(--bs-secondary-color); }
 .ps-details b { color: var(--bs-body-color); font-weight: 600; }
 

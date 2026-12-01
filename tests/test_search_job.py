@@ -42,6 +42,9 @@ def github_handler(counter):
                                   headers={"x-ratelimit-resource": "core", "x-ratelimit-remaining": "50", "x-ratelimit-limit": "60"})
         if req.url.path == "/search/users":
             page = int(req.url.params["page"])
+            counter["queries"].append(req.url.params["q"])
+            if counter.get("empty_when") and counter["empty_when"](req.url.params["q"]):
+                return httpx.Response(200, json={"total_count": 0, "items": []})
             if "location:" in req.url.params["q"] and "Texas" not in req.url.params["q"] and "United States" not in req.url.params["q"]:
                 return httpx.Response(200, json={"total_count": 0, "items": []})
             items = [{"id": 1000 + i, "node_id": f"U_node{i}", "login": f"dev{i}", "type": "User"}
@@ -81,7 +84,7 @@ async def _nosleep(_s):
 def mocked_github(monkeypatch):
     # graphql_fail: optional ids -> httpx.Response to make GitHub fail on some profile batches
     counter = {"requests": 0, "graphql": 0, "rest": 0, "authorized": 0, "graphql_fail": None,
-               "readme_graphql": 0, "readme_rest": 0, "readmes": None, "readme_logins": []}
+               "readme_graphql": 0, "readme_rest": 0, "readmes": None, "readme_logins": [], "queries": []}
     real = gh_client.GitHubClient
 
     def factory(token, **kw):
@@ -317,3 +320,25 @@ async def test_a_resumed_page_is_not_counted_twice(mocked_github, monkeypatch):
         assert job.status == "completed", job.message
         assert job.discovered == TOTAL and job.duplicates == 0  # was 2 x TOTAL discovered and TOTAL duplicates
         assert job.matched == US_DEVS
+
+
+async def test_a_search_that_finds_nobody_says_which_filter_to_loosen(mocked_github):
+    # nobody on GitHub has 100+ followers: the search must say so, not just "complete"
+    mocked_github["empty_when"] = lambda q: "followers:>=100" in q
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "language": "Python", "name": "henry",
+                                 "min_followers": 100, "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.status == "completed" and job.discovered == 0
+        assert job.message.startswith("No GitHub user matches all your filters. Loosen Min followers 100 first"), job.message
+    # one extra search per filter, each with that filter left out
+    checks = mocked_github["queries"][-4:]
+    assert sum("followers:>=100" not in q for q in checks) == 1 and sum("henry" not in q for q in checks) == 1
+
+
+async def test_a_search_where_nobody_qualifies_says_why(mocked_github):
+    mgr, job_id = await run_job({"country": "US", "region": "Texas", "language": "Rust", "ignore_cache": True})
+    with session_scope() as db:
+        job = db.get(SearchJob, job_id)
+        assert job.matched == 0 and job.review == 0
+        assert job.message.startswith(f"Checked {TOTAL} profiles; none qualified. Most often not met: Language ({TOTAL})")

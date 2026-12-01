@@ -89,3 +89,46 @@ def initial_shards(location_terms: list[str]) -> list[Shard]:
         seen.add(key)
         shards.append(Shard(term))
     return shards
+
+
+def max_created_for(min_account_years: int | None, today: date | None = None) -> str | None:
+    """Latest account creation date for a minimum account age (the `created:` qualifier), or None."""
+    if not min_account_years:
+        return None
+    return ((today or date.today()) - timedelta(days=365 * int(min_account_years))).isoformat()
+
+
+def narrowing_filters(params: dict, location_label: str | None) -> list[tuple[str, str]]:
+    """The GitHub search filters in use that a person can loosen, as (key, label), tightest kinds first."""
+    out: list[tuple[str, str]] = []
+    name = (params.get("name") or "").strip()
+    if name:
+        out.append(("name", f'Name "{name}"'))
+    if params.get("min_followers"):
+        out.append(("min_followers", f"Min followers {int(params['min_followers'])}"))
+    if params.get("min_repos"):
+        out.append(("min_repos", f"Min public repos {int(params['min_repos'])}"))
+    if params.get("min_account_years"):
+        out.append(("min_account_years", f"Account at least {int(params['min_account_years'])} years old"))
+    language = params.get("language")
+    if language and language.lower() != "any":
+        out.append(("language", f"Language {language}"))
+    if (params.get("region") or "").strip():
+        out.append(("region", f"Location {params['region'].strip()}"))
+    elif location_label:
+        out.append(("country", f"Location {location_label}"))
+    return out
+
+
+def empty_search_message(counts: list[tuple[str, int]], location_label: str | None) -> str:
+    """Why a search found nobody, from how many people GitHub finds with each filter left out."""
+    if not counts:
+        where = f" in {location_label}" if location_label else ""
+        return f"GitHub found no users{where}. Check the spelling of the city or state, or choose another location."
+    best_label, best = max(counts, key=lambda c: c[1])
+    if best == 0:
+        names = ", ".join(label for label, _ in counts)
+        return (f"No GitHub user matches these filters, even with any one of them left out ({names}). "
+                "Loosen several of them and search again.")  # fmt: skip
+    detail = "; ".join(f"without {label}: {n:,}" for label, n in sorted(counts, key=lambda c: -c[1]) if n)
+    return f"No GitHub user matches all your filters. Loosen {best_label} first (people found {detail})."

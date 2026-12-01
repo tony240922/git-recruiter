@@ -1,5 +1,24 @@
 # PROGRESS.md
 
+## 2026-11-30 — "It doesn't fetch data": empty searches now say why
+
+- Searches #29 and #30 found 0 profiles and ended "Search complete" with no explanation. Nothing was broken: the
+  filters (name "henry", United States, Python, min followers 100, min public repos 100) match nobody on GitHub
+  (verified with the same queries: 0 in the US, 3 worldwide).
+- A search that finds nobody now asks GitHub how many people match with each filter left out (one search request
+  per filter, on the country-wide location) and ends with e.g. *No GitHub user matches all your filters. Loosen
+  Name "henry" first (people found without Name "henry": 49; without Location United States: 3; ...)*. With no
+  filters to loosen it suggests checking the location's spelling. Pure helpers: `search_query.narrowing_filters`,
+  `empty_search_message`, `max_created_for`.
+- A search that checked profiles but kept nobody ends with the criteria they failed most often
+  (`matching.no_match_message`, from per-run `Progress.fail_counts`), or says everyone who qualified is already a
+  candidate when "only new people" is on.
+- The progress strip's message wraps instead of being cut off.
+- Live: search #31 (search #30's exact settings) shows the explanation; search #32 (a small normal search) fetched 36
+  profiles, 10 qualified, 0 errors, 9 requests. Note: starting a search saves its settings as the Finder form, so the
+  form was restored to search #30's settings after these test runs.
+- Tests: 125 pass.
+
 ## 2026-11-30 — Backups, review queue, resume links, resumed-search counters
 
 - **Backups** (`services/backup_service.py`): consistent copies of the database through SQLite's backup API (a file

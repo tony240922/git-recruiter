@@ -212,3 +212,14 @@ def qualify(p: ProfileData, c: Criteria, now: datetime | None = None) -> Qualifi
     values = set(v.values())
     outcome = REJECTED if FAIL in values else REVIEW if UNKNOWN in values else QUALIFIED
     return Qualification(outcome, v, evidence)
+
+
+def no_match_message(checked: int, fails: dict[str, int], known: int = 0) -> str:
+    """Why a search that checked profiles kept nobody: the criteria they failed most often."""
+    if known and not fails:
+        return f"Everyone who qualified ({known}) is already one of your candidates (\"only new people\" is on)."
+    top = sorted(fails.items(), key=lambda kv: -kv[1])[:3]
+    if not top:
+        return f"Checked {checked:,} profiles; none qualified."
+    reasons = ", ".join(f"{CRITERION_LABELS.get(k, k)} ({n:,})" for k, n in top)
+    return f"Checked {checked:,} profiles; none qualified. Most often not met: {reasons}. Loosen those filters."
